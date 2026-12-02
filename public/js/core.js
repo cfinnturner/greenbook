@@ -198,7 +198,16 @@
       importKey: f.importKey || '',
       tour: f.tour || undefined,
       source: f.source || undefined,
-      finish: f.finish === undefined || f.finish === null ? undefined : f.finish
+      finish: f.finish === undefined || f.finish === null ? undefined : f.finish,
+      oddsSource: f.oddsSource || undefined,
+      impliedDecimal: f.impliedDecimal === undefined ? undefined : f.impliedDecimal,
+      marketLabel: f.marketLabel || undefined,
+      currency: f.currency || undefined,
+      stakeAmount: f.stakeAmount === undefined ? undefined : f.stakeAmount,
+      payoutAmount: f.payoutAmount === undefined ? undefined : f.payoutAmount,
+      toWinAmount: f.toWinAmount === undefined ? undefined : f.toWinAmount,
+      freeBet: f.freeBet || undefined,
+      decimalOdds: f.decimalOdds === undefined ? undefined : f.decimalOdds
     };
   }
 
@@ -688,16 +697,92 @@
   // saved: picks in localStorage. bundle/backfill: shipped arrays. Adds bundled picks with new ids,
   // applies odds corrections to untouched saved copies, and adds/refreshes x-estimate picks
   // (removes them all when includeEstimates is false). Never overwrites a saved edit of a sheet pick.
+  // Real book rows (opts.real: BET99, BetOnline, and later Sports Interaction) are always included.
+  // An x-estimate is dropped only when a real row matches that pick (same event, and same player
+  // when the book shows one; anonymous BET99 rows match by stake/odds closeness). Unmatched
+  // estimates are kept. Real bets that were not on the X card are added.
+  function eventSlug(name) {
+    return norm(String(name || '').replace(/\b20\d{2}\b/g, ' ')).replace(/^(the)\s+/, '');
+  }
+
+  function namesLikelySame(a, b) {
+    var na = normName(a), nb = normName(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    var pa = na.split(' ').filter(Boolean), pb = nb.split(' ').filter(Boolean);
+    if (!pa.length || !pb.length) return false;
+    if (pa[pa.length - 1] !== pb[pb.length - 1]) return false;
+    var fa = pa[0], fb = pb[0];
+    return fa === fb || fa.indexOf(fb) === 0 || fb.indexOf(fa) === 0;
+  }
+
+  function isTruncatedPick(p) {
+    var raw = String((p && p.pick) || '');
+    return raw.indexOf('\u2026') >= 0 || /\.\.\.\s*$/.test(raw);
+  }
+  function isAnonymousPick(p) {
+    var n = normName(p && p.pick);
+    if (isTruncatedPick(p)) return true;
+    return !n || n === 'bet99 bet' || n === 'betonline bet';
+  }
+
+  function marketFamily(p) {
+    var m = String((p && (p.marketLabel || p.market)) || '').toLowerCase();
+    if (/first-round|1st round|^frl\b/.test(m)) return 'frl';
+    if (/top\s*10/.test(m)) return 'top10';
+    if (/top\s*5/.test(m)) return 'top5';
+    if (/w\/o|without/.test(m)) return 'wo';
+    if (/after r|live outright/.test(m)) return 'live';
+    return 'outright';
+  }
+
+  // Real book row that should replace this x-estimate, or null. `used` is a map of already-matched real ids.
+  function matchRealToEstimate(est, reals, used) {
+    used = used || {};
+    var slug = eventSlug(est.tournament);
+    var fam = marketFamily(est);
+    var cands = (reals || []).filter(function (r) {
+      return r && !used[r.id] && eventSlug(r.tournament) === slug && marketFamily(r) === fam;
+    });
+    if (!cands.length) return null;
+    var named = cands.filter(function (r) { return !isAnonymousPick(r) && namesLikelySame(est.pick, r.pick); });
+    if (named.length) {
+      var same = named.filter(function (r) { return r.result === est.result; });
+      var pool = same.length ? same : named;
+      pool.sort(function (a, b) { return Math.abs((a.units || 0) - (est.units || 0)) - Math.abs((b.units || 0) - (est.units || 0)); });
+      return pool[0];
+    }
+    // Truncated names (e.g. WWT Ne...) are unknown, not a BET99-style blank
+    // pick: do not replace an X-card estimate by unit closeness.
+    var anon = cands.filter(function (r) { return isAnonymousPick(r) && !isTruncatedPick(r); });
+    if (!anon.length) return null;
+    var eu = Number(est.units) || 0;
+    var scored = anon.map(function (r) {
+      var ru = Number(r.units) || 0;
+      var ratio = (eu > 0 && ru > 0) ? Math.max(eu, ru) / Math.min(eu, ru) : 99;
+      var resultBoost = r.result === est.result ? 0 : 1;
+      var oddsScore = 99;
+      if (est.odds && r.odds) oddsScore = Math.abs(Math.log(Math.abs(est.odds)) - Math.log(Math.abs(r.odds)));
+      return { r: r, ratio: ratio, resultBoost: resultBoost, oddsScore: oddsScore };
+    }).filter(function (x) { return x.ratio <= 2.5 && x.resultBoost === 0; })
+      .sort(function (a, b) { return a.resultBoost - b.resultBoost || a.ratio - b.ratio || a.oddsScore - b.oddsScore; });
+    if (!scored.length) return null;
+    if (scored.length > 1 && scored[0].resultBoost === scored[1].resultBoost && Math.abs(scored[0].ratio - scored[1].ratio) < 0.08) return null;
+    return scored[0].r;
+  }
+
+  var REAL_SOURCES = { bet99: 1, betonline: 1, 'sports-interaction': 1 };
+
   function mergeShipped(saved, bundle, backfill, opts) {
     opts = opts || {};
-    var out = [], ids = {}, added = 0, corrected = 0, estimates = 0;
+    var real = opts.real || [];
+    var out = [], ids = {}, added = 0, corrected = 0, estimates = 0, realsAdded = 0, estimatesReplaced = 0;
     var corr = {};
     (opts.corrections || []).forEach(function (c) { corr[c.id] = c.odds; });
-    var backById = {};
-    (backfill || []).forEach(function (p) { backById[p.id] = p; });
     (saved || []).forEach(function (p) {
       if (p.source === 'x-estimate') return; // re-added fresh below
-      if (p.fromEstimate) ids[p.fromEstimate] = 1; // an estimate the user edited replaces the original
+      if (REAL_SOURCES[p.source]) return; // re-added fresh below
+      if (p.fromEstimate) ids[p.fromEstimate] = 1;
       var c = corr[p.id];
       if (c && p.odds === c[0]) { p.odds = c[1]; corrected++; }
       ids[p.id] = 1; out.push(p);
@@ -706,13 +791,20 @@
       if (ids[p.id]) return;
       ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); added++;
     });
+    real.forEach(function (p) {
+      if (ids[p.id]) return;
+      ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); realsAdded++;
+    });
+    var used = {};
     if (opts.includeEstimates !== false) {
       (backfill || []).forEach(function (p) {
         if (ids[p.id]) return;
+        var hit = matchRealToEstimate(p, real, used);
+        if (hit) { used[hit.id] = 1; estimatesReplaced++; return; }
         ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); estimates++;
       });
     }
-    return { picks: out, added: added, corrected: corrected, estimates: estimates };
+    return { picks: out, added: added, corrected: corrected, estimates: estimates, real: realsAdded, estimatesReplaced: estimatesReplaced };
   }
 
   return {
@@ -720,7 +812,9 @@
     normName: normName, pickParts: pickParts, playerIds: playerIds, initials: initials, nameHue: nameHue,
     headshotUrl: headshotUrl, tourOf: tourOf, pickTour: pickTour, currentEvent: currentEvent,
     groupSummary: groupSummary, oddsBand: oddsBand, playerTable: playerTable, seasonSummary: seasonSummary,
-    mergeShipped: mergeShipped, fixPickName: fixPickName,
+    mergeShipped: mergeShipped, eventSlug: eventSlug, namesLikelySame: namesLikelySame,
+    isAnonymousPick: isAnonymousPick, isTruncatedPick: isTruncatedPick, marketFamily: marketFamily, matchRealToEstimate: matchRealToEstimate,
+    fixPickName: fixPickName,
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
     decimalToAmerican: decimalToAmerican, formatAmerican: formatAmerican, formatOdds: formatOdds,

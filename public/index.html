@@ -121,12 +121,15 @@
     <!-- DATA -->
     <section class="view" id="view-data" hidden aria-labelledby="h-data">
       <h2 class="eyebrow">Bundled history</h2>
-      <p class="prose">GreenBook ships with Finn's 2022–2026 golf picks already loaded. Imports and edits still work and are saved in this browser.
-        <b>Reset to bundled data</b> puts the original bundled set back.</p>
+      <p class="prose">GreenBook ships with Finn's 2022–2026 golf picks already loaded, plus real bets from BET99 (CAD), BetOnline (USD) and Sports Interaction (CAD)
+        for mid-to-late 2026. The ledger is kept in <b>units</b> (1u = $20 in the currency of the book: USD at BetOnline, CAD at BET99 and Sports Interaction).
+        BET99 rows have no player names. <b>Reset to bundled data</b> puts the original bundled set back.</p>
+      <p class="fine" id="real-note"></p>
       <label class="toggle"><input type="checkbox" id="opt-estimates" checked>
-        <span>Include X-card estimates <span class="est" title="Estimated from an X betting card: stake assumed, result from the final leaderboard">est.</span></span></label>
-      <p class="fine" id="est-note">Picks rebuilt from Finn's X betting cards for 2026 events missing from the sheet. Stakes are assumed (to win 50u) and
-        results come from the final leaderboards. Turn this off to hide them and leave them out of every total.
+        <span>Include unmatched X-card estimates <span class="est" title="Estimated from an X betting card: stake assumed, result from the final leaderboard">est.</span></span></label>
+      <p class="fine" id="est-note">X-card estimates stay when no real book row matches that pick (same event, and same player when the book shows one).
+        Matched estimates are replaced by the real row. Real bets that were not on the X card are added.
+        Turn this off to hide remaining estimates and leave them out of every total.
         To remove them for good, delete <code>public/js/backfill-x.js</code> and its script tag.</p>
       <div class="actions">
         <button type="button" class="btn" id="btn-reset">Reset to bundled data</button>
@@ -208,6 +211,9 @@
 <script src="js/bundled-picks.js"></script>
 <!-- Estimated picks from Finn's X betting cards. Delete this line and the file to remove them. -->
 <script src="js/backfill-x.js"></script>
+<script src="js/bets-bet99.js"></script>
+<script src="js/bets-betonline.js"></script>
+<script src="js/bets-si.js"></script>
 <script src="js/player-ids.js"></script>
 <script src="js/tour-map.js"></script>
 <script src="js/current-event.js"></script>

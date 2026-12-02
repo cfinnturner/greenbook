@@ -255,20 +255,30 @@ test('reset helper returns an independent copy of the bundle', () => {
 const loadShipped = () => {
   const vm = require('vm');
   const win = {};
-  for (const f of ['bundled-picks', 'backfill-x', 'tour-map', 'player-ids', 'current-event']) {
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f + '.js'), 'utf8'), { window: win });
+  for (const f of ['bundled-picks', 'backfill-x', 'bets-bet99', 'bets-betonline', 'bets-si', 'tour-map', 'player-ids', 'current-event']) {
+    const fp = path.join(__dirname, '..', 'public', 'js', f + '.js');
+    if (f === 'bets-si' && !fs.existsSync(fp)) continue; // later batches can start from an empty file, but batch 1 ships
+    vm.runInNewContext(fs.readFileSync(fp, 'utf8'), { window: win });
   }
   return win;
 };
 const W3 = loadShipped();
-const BUNDLE = W3.GREENBOOK_BUNDLED, BACKFILL = W3.GREENBOOK_BACKFILL, TOURS = W3.GREENBOOK_TOURS, PLAYERS = W3.GREENBOOK_PLAYERS;
+const BUNDLE = W3.GREENBOOK_BUNDLED, BACKFILL = W3.GREENBOOK_BACKFILL, BET99 = W3.GREENBOOK_BET99, BETONLINE = W3.GREENBOOK_BETONLINE;
+const SI = W3.GREENBOOK_SPORTS_INTERACTION || [];
+const TOURS = W3.GREENBOOK_TOURS, PLAYERS = W3.GREENBOOK_PLAYERS;
+const REAL = [].concat(BET99 || [], BETONLINE || [], SI);
 
 test('tour map: sample event names land on the right tour', () => {
   const cases = {
     'LIV Golf Andalucia': 'LIV', 'LIV MIAMI': 'LIV',
     'Hero Dubai': 'DP World Tour', 'BMW PGA Championship': 'DP World Tour', 'Alfred Dunhill Links Championship': 'DP World Tour',
     'Husqvarna British Masters': 'DP World Tour', 'Nedbank Golf Challenge': 'DP World Tour',
-    'The Masters': 'PGA Tour', 'Masters': 'PGA Tour', 'PGA Championship': 'PGA Tour', 'US Open': 'PGA Tour', 'The Open Championship': 'PGA Tour',
+    'The Masters': 'PGA Tour', 'Masters': 'PGA Tour', 'PGA Championship': 'PGA Tour', 'US Open': 'PGA Tour', 'U.S. Open': 'PGA Tour', 'The Open Championship': 'PGA Tour',
+    'Nexo Championship': 'DP World Tour', 'Danish Golf Championship': 'DP World Tour', 'Australian Open': 'DP World Tour', 'Nedbank Golf Challenge': 'DP World Tour',
+    'LIV Golf New York': 'LIV', 'LIV Golf United Kingdom': 'LIV', 'LIV Golf Indianapolis': 'LIV',
+    'Butterfield Bermuda Championship': 'PGA Tour', 'Travelers Championship': 'PGA Tour', 'Genesis Scottish Open': 'PGA Tour',
+    'Catalunya Championship': 'DP World Tour', "AIG Women's Open": 'Other', "U.S. Women's Open": 'Other',
+    'Visit Knoxville Open': 'Other', 'ISCO Championship': 'Other', 'Soudal Open': 'DP World Tour',
     'The Scottish Open': 'PGA Tour', 'BMW Championship': 'PGA Tour', 'RSM Classic': 'PGA Tour', 'VidantaWorld Mexico Open': 'PGA Tour',
     "Women's PGA Championship": 'Other', 'Ryder Cup': 'Other', 'International Series Macau': 'Other', 'Some Made-Up Classic': 'Other'
   };
@@ -410,6 +420,179 @@ test('stats helpers: odds bands, season summary, player table', () => {
   assert.ok(rows.length > 20 && rows.every((r) => r.summary.settled >= 3));
   const total = GB.groupSummary(BUNDLE, (p) => GB.oddsBand(p.odds), GB.ODDS_BANDS).reduce((t, r) => t + r.summary.count, 0);
   assert.strictEqual(total, 1949);
+});
+
+/* ---------- real books: BET99 + BetOnline (round 4) ---------- */
+test('BET99 file: 102 golf bets, unique ids, no ticket IDs, source bet99, CAD', () => {
+  const meta = W3.GREENBOOK_BET99_META;
+  assert.strictEqual(BET99.length, 102);
+  assert.strictEqual(meta.count, 102);
+  assert.strictEqual(meta.unitUsd, 20);
+  assert.strictEqual(meta.usdCad, 1.4265);
+  assert.strictEqual(new Set(BET99.map((p) => p.id)).size, 102);
+  assert.ok(BET99.every((p) => p.source === 'bet99' && p.book === 'BET99' && p.currency === 'CAD' && p.pick === 'BET99 bet'));
+  assert.ok(BET99.every((p) => /^b99-2026-\d{3}$/.test(p.id)));
+  const blob = JSON.stringify(BET99);
+  assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
+  assert.ok(!/account|ssn|sin\b|password/i.test(blob));
+  assert.strictEqual(BET99.filter((p) => p.result === 'win').length, 8);
+  assert.strictEqual(BET99.filter((p) => p.result === 'pending').length, 1);
+});
+
+test('BetOnline file: 152 golf bets kept, 17 sheet overlaps skipped, USD, unique ids', () => {
+  const meta = W3.GREENBOOK_BETONLINE_META;
+  assert.strictEqual(BETONLINE.length, 152);
+  assert.strictEqual(meta.count, 152);
+  assert.strictEqual(meta.skippedSheet.length, 17);
+  assert.strictEqual(new Set(BETONLINE.map((p) => p.id)).size, 152);
+  assert.ok(BETONLINE.every((p) => p.source === 'betonline' && p.book === 'BetOnline' && p.currency === 'USD'));
+  assert.strictEqual(BETONLINE.filter((p) => p.result === 'win').length, 1);
+  assert.strictEqual(BETONLINE.filter((p) => p.result === 'pending').length, 8);
+  assert.strictEqual(BETONLINE.filter((p) => p.result === 'void').length, 1);
+  const penge = BETONLINE.find((p) => p.pick === 'Marco Penge' && p.result === 'win');
+  assert.strictEqual(penge.tournament, 'RSM Classic');
+  assert.strictEqual(penge.units, 0.5);
+  assert.strictEqual(penge.pl, 20); // USD$400 / $20
+  assert.ok(BETONLINE.some((p) => p.pick === 'Michael La Sasso'));
+  assert.ok(BETONLINE.some((p) => p.pick === 'Caleb Surratt'));
+  assert.ok(BETONLINE.some((p) => p.pick === 'Jose Luis Ballester'));
+  assert.ok(BETONLINE.some((p) => p.pick === 'Yanhan Zhou'));
+  // unit rule vs sheet: $12.50 = 0.625u
+  assert.strictEqual(Math.round((12.5 / 20) * 10000) / 10000, 0.625);
+});
+
+test('BET99 event names merge yearless aliases; British Masters mapped', () => {
+  const ev = new Map();
+  BET99.forEach((p) => ev.set(p.tournament, (ev.get(p.tournament) || 0) + 1));
+  assert.strictEqual(ev.get('BMW PGA Championship'), 6);
+  assert.strictEqual(ev.get('Nexo Championship'), 3);
+  assert.strictEqual(ev.get('Husqvarna British Masters'), 2);
+  assert.strictEqual(ev.get('U.S. Open'), 1);
+  assert.ok(![...ev.keys()].some((k) => /2026/.test(k)));
+  assert.strictEqual(GB.eventSlug('The Memorial Tournament 2026'), GB.eventSlug('Memorial Tournament'));
+});
+
+test('BET99 winners carry implied decimal odds; losers have none; 1u = CAD$20', () => {
+  const rocket = BET99.find((p) => p.tournament === 'Rocket Classic' && p.result === 'win');
+  assert.strictEqual(rocket.oddsSource, 'implied');
+  assert.strictEqual(rocket.impliedDecimal, 53);
+  assert.strictEqual(rocket.odds, 5200);
+  assert.strictEqual(rocket.units, 1.5); // CAD$30 / 20
+  const losses = BET99.filter((p) => p.result === 'loss' || p.result === 'pending');
+  losses.forEach((p) => { assert.ok(p.odds == null || p.odds === null, p.id); });
+});
+
+test('namesLikelySame and pick-level estimate matching (do not wipe a whole event)', () => {
+  assert.ok(GB.namesLikelySame('Jose Ballester', 'Jose Luis Ballester'));
+  assert.ok(GB.namesLikelySame('Cam Smith', 'Cameron Smith'));
+  assert.ok(GB.namesLikelySame('Johnny Keefer', 'John Keefer'));
+  assert.ok(!GB.namesLikelySame('Tom Kim', 'Si Woo Kim'));
+  assert.strictEqual(GB.marketFamily({ marketLabel: 'After R3' }), 'live');
+  assert.strictEqual(GB.marketFamily({ market: 'First-round leader' }), 'frl');
+  assert.strictEqual(GB.marketFamily({ market: 'Outright' }), 'outright');
+  const kim = { id: 'e1', tournament: 'Memorial Tournament', pick: 'Si Woo Kim', market: 'Outright', units: 2.273, result: 'loss' };
+  const hit = GB.matchRealToEstimate(kim, BETONLINE, {});
+  assert.ok(hit && hit.pick === 'Si Woo Kim' && hit.source === 'betonline');
+  // After R3 should not replace a pre-tournament outright estimate
+  const nico = { id: 'e2', tournament: 'Charles Schwab Challenge', pick: 'Nico Echavarria', market: 'Outright', units: 0.25, result: 'loss' };
+  const nicoHit = GB.matchRealToEstimate(nico, BETONLINE, {});
+  assert.ok(nicoHit && nicoHit.marketLabel !== 'After R3');
+});
+
+test('mergeShipped: real bets always in; estimates replaced only when the pick matches', () => {
+  const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
+  const n99 = m.picks.filter((p) => p.source === 'bet99').length;
+  const nBol = m.picks.filter((p) => p.source === 'betonline').length;
+  const nEst = m.picks.filter((p) => p.source === 'x-estimate').length;
+  assert.strictEqual(n99, 102);
+  assert.strictEqual(nBol, 152);
+  assert.ok(nEst > 0 && nEst < 145, 'some estimates kept, some replaced: ' + nEst);
+  assert.ok(m.estimatesReplaced > 0 && m.estimatesReplaced === 145 - nEst);
+  // WWT: real rows have truncated names, so the 7 estimates (including the Brown win) stay
+  const wwtEst = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'x-estimate');
+  const wwtReal = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'betonline');
+  assert.strictEqual(wwtEst.length, 7);
+  assert.strictEqual(wwtReal.length, 2);
+  assert.ok(wwtEst.some((p) => /Brown/.test(p.pick) && p.result === 'win'));
+  // Memorial outrights Si Woo Kim and Tony Finau are replaced; BET99 $2 rows may remain as extras
+  assert.ok(!m.picks.some((p) => p.source === 'x-estimate' && p.tournament === 'Memorial Tournament' && /Si Woo|Finau/.test(p.pick)));
+  assert.ok(m.picks.some((p) => p.source === 'betonline' && p.pick === 'Si Woo Kim'));
+  // no sheet 2026 double-count of the skipped Truist/PGA rows
+  const wood = m.picks.filter((p) => p.tournament === 'Truist Championship' && /Woodland/.test(p.pick));
+  assert.ok(wood.every((p) => p.source !== 'betonline'));
+  const off = GB.mergeShipped(m.picks, BUNDLE, BACKFILL, { includeEstimates: false, real: REAL });
+  assert.ok(!off.picks.some((p) => p.source === 'x-estimate'));
+  assert.strictEqual(off.picks.filter((p) => p.source === 'bet99').length, 102);
+  assert.strictEqual(off.picks.filter((p) => p.source === 'betonline').length, 152);
+  // missing real files still works
+  const none = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true });
+  assert.strictEqual(none.picks.filter((p) => p.source === 'x-estimate').length, 145);
+  const saved = GB.bundledCopy(BUNDLE).slice(0, 1500);
+  saved.push(GB.makePick({ tournament: 'Mine', pick: 'Me', odds: 500 }));
+  const classic = GB.mergeShipped(saved, BUNDLE, BACKFILL, { includeEstimates: true });
+  assert.strictEqual(classic.picks.length, 1949 + 1 + 145);
+});
+
+test('current event with real books: Hero World Challenge (Tom Kim pending)', () => {
+  const tw = W3.GREENBOOK_THIS_WEEK;
+  assert.strictEqual(tw.name, 'Hero World Challenge');
+  const withAll = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL }).picks;
+  const ev = GB.currentEvent(GB.events(withAll, TOURS), tw, '2026-12-01');
+  assert.strictEqual(ev.event.tournament, 'Hero World Challenge');
+  assert.ok(ev.thisWeekHasPicks);
+  assert.ok(ev.event.picks.some((p) => p.pick === 'Tom Kim' && p.result === 'pending' && p.source === 'betonline'));
+});
+
+test('tour map: every bundle + backfill + real-book event still gets a tour', () => {
+  const evs = GB.events(BUNDLE.concat(BACKFILL, REAL), TOURS);
+  evs.forEach((e) => assert.ok(GB.TOURS.includes(e.tour), e.tournament + ' -> ' + e.tour));
+});
+
+test('Sports Interaction batch 1: 32 kept, 7 sheet skips, Tom Kim Scottish win, free bets', () => {
+  const meta = W3.GREENBOOK_SPORTS_INTERACTION_META;
+  assert.strictEqual(SI.length, 32);
+  assert.strictEqual(meta.count, 32);
+  assert.strictEqual(meta.skippedSheet.length, 7);
+  assert.strictEqual(meta.unparsed.length, 1);
+  assert.strictEqual(meta.unparsed[0].player, 'Jesper Svensson');
+  assert.ok(SI.every((p) => p.source === 'sports-interaction' && p.book === 'Sports Interaction' && p.currency === 'CAD'));
+  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 32);
+  const kim = SI.find((p) => p.pick === 'Tom Kim' && p.result === 'win');
+  assert.strictEqual(kim.tournament, 'Genesis Scottish Open');
+  assert.strictEqual(kim.units, 1);
+  assert.strictEqual(kim.pl, 66); // (1340 - 20) / 20
+  assert.strictEqual(kim.decimalOdds, 67);
+  const frees = SI.filter((p) => p.freeBet);
+  assert.strictEqual(frees.length, 2);
+  assert.ok(frees.every((p) => p.units === 0 && p.pl === 0 && p.result === 'loss'));
+  assert.ok(frees.some((p) => p.pick === 'Eric Cole' && p.tournament === 'Memorial Tournament'));
+  assert.ok(frees.some((p) => p.pick === 'James Nicholas' && p.market === 'First-round leader'));
+  // sheet skips are not in the shipped array
+  assert.ok(!SI.some((p) => p.tournament === 'The CJ Cup Byron Nelson' && p.pick === 'Tom Kim'));
+  assert.ok(!SI.some((p) => p.pick === 'Davis Riley'));
+  // Zecheng Dou CAD$20 kept (sheet had 0.5u / $10 at the same odds)
+  assert.ok(SI.some((p) => p.pick === 'Zecheng Dou' && p.units === 1));
+  const blob = JSON.stringify(SI);
+  assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
+});
+
+test('mergeShipped includes Sports Interaction and replaces matching Schwab / Deere estimates', () => {
+  const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
+  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 32);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'bet99').length, 102);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'betonline').length, 152);
+  // Charles Schwab outrights on the X card are all replaced (SI + BetOnline)
+  const schwabEst = m.picks.filter((p) => p.tournament === 'Charles Schwab Challenge' && p.source === 'x-estimate' && p.market === 'Outright');
+  assert.strictEqual(schwabEst.length, 0);
+  const deereEst = m.picks.filter((p) => p.tournament === 'John Deere Classic' && p.source === 'x-estimate');
+  assert.strictEqual(deereEst.length, 0);
+  // WWT estimates still kept
+  const wwtEst = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'x-estimate');
+  assert.strictEqual(wwtEst.length, 7);
+  // Hero still the current event
+  const ev = GB.currentEvent(GB.events(m.picks, TOURS), W3.GREENBOOK_THIS_WEEK, '2026-12-01');
+  assert.strictEqual(ev.event.tournament, 'Hero World Challenge');
+  assert.ok(ev.thisWeekHasPicks);
 });
 
 /* ---------- weekly card caption ---------- */

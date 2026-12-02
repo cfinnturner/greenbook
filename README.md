@@ -85,6 +85,31 @@ odds, it is updated instead.
 - Bet types the app does not have (for example "Outright e/w 3") are filed under the nearest market
   or Other, and the original bet type is kept in the pick's notes.
 
+## Real book bets (BET99, BetOnline, Sports Interaction)
+
+GreenBook keeps the ledger in **units**, not dollars. **1u = $20 of the bet's own currency**
+(USD at BetOnline, CAD at BET99 and Sports Interaction). That matches overlapping 2026-sheet
+rows on both sides (for example Truist Championship, Gary Woodland +8000 at USD$12.50 = 0.625u,
+and Sports Interaction / sheet Tom Kim at the CJ Cup Byron Nelson, CAD$25 = 1.25u). Converting
+CAD at an FX rate would desync the sheet, so units are not FX-adjusted.
+
+An X-card estimate is replaced only when a real book row matches that pick (same event, and
+the same player when the book shows one). Unmatched estimates stay; real bets that were not
+on the X card are added. Bets already in the 2022–2026 sheet are not imported again.
+
+- `public/js/bets-bet99.js` — 102 real golf bets from a sanitized BET99 export (June–November 2026).
+  The export had no player names or listed odds. Winners show **implied** decimal odds (payout ÷ stake).
+- `public/js/bets-betonline.js` — 152 real golf bets transcribed from BetOnline history (May–December 2026),
+  with player names, American odds and markets. 17 rows already in the 2026 sheet were left out so they
+  are not counted twice. Screenshots overlapped and were deduped. Cancelled = void. Pending is excluded from P/L.
+- `public/js/bets-si.js` — Sports Interaction batch 1 (May–July 2026), transcribed from bet-history
+  screenshots. Amounts are CAD. Free bets are flagged and count 0 cash staked (a win pays payout minus
+  stake). 7 rows already in the 2026 sheet were left out. Later batches should be appended to this file.
+
+Delete a data file and its script tag in `public/index.html` to remove that book. The app guards
+missing globals so a deleted file does not break the page.
+
+
 ## How the numbers work
 
 - Win profit = units × (decimal odds − 1). Loss = −units. Push and void = 0.
@@ -97,5 +122,5 @@ odds, it is updated instead.
 
 `node tests/run.js` (plain node, no packages, no network). `samples/` holds **made-up** files used
 by the tests; `python tests/make_sample_xlsx.py` rebuilds the sample workbook.
-The only real bets in the repo are in `public/js/bundled-picks.js` (see above); `.gitignore` still
+The only real bets in the repo are in `public/js/bundled-picks.js`, `public/js/bets-bet99.js` and `public/js/bets-betonline.js` (see above); `.gitignore` still
 blocks spreadsheet and CSV files outside `samples/`, so never commit the workbook itself.

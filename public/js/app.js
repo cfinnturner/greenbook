@@ -7,13 +7,25 @@
   var BMETA = window.GREENBOOK_BUNDLED_META || {};
   var BACKFILL = Array.isArray(window.GREENBOOK_BACKFILL) ? window.GREENBOOK_BACKFILL : []; // file may be deleted
   var XMETA = window.GREENBOOK_BACKFILL_META || {};
+  var BET99 = Array.isArray(window.GREENBOOK_BET99) ? window.GREENBOOK_BET99 : [];
+  var B99META = window.GREENBOOK_BET99_META || {};
+  var BETONLINE = Array.isArray(window.GREENBOOK_BETONLINE) ? window.GREENBOOK_BETONLINE : [];
+  var BOLMETA = window.GREENBOOK_BETONLINE_META || {};
+  var SPORTS_INTERACTION = Array.isArray(window.GREENBOOK_SPORTS_INTERACTION) ? window.GREENBOOK_SPORTS_INTERACTION : [];
+  var SIMETA = window.GREENBOOK_SPORTS_INTERACTION_META || {};
   var RULES = window.GREENBOOK_TOURS || null;
   var PLAYERS = window.GREENBOOK_PLAYERS || null;
   var THIS_WEEK = window.GREENBOOK_THIS_WEEK || null;
   var NO_SHOT = { '61193': 1, '61431': 1, '33689': 1, '60073': 1 }; // PGA ids known to have no headshot
   var EST_TITLE = 'Estimated from an X betting card: stake assumed, result from the final leaderboard';
+  var B99_TITLE = 'Real BET99 stake, payout and result. Player name was not in the transaction export.';
+  var BOL_TITLE = 'Real BetOnline stake, odds and result, transcribed from bet history.';
+  var SI_TITLE = 'Real Sports Interaction stake, odds and result, transcribed from bet history.';
   var TOUR_TABS = ['All'].concat(GB.TOURS);
-  var SHIPPED = (BMETA.generated || '') + ':' + BUNDLE.length + '|' + (XMETA.generated || '') + ':' + BACKFILL.length;
+  var SHIPPED = (BMETA.generated || '') + ':' + BUNDLE.length + '|' + (XMETA.generated || '') + ':' + BACKFILL.length
+    + '|b99:' + (B99META.generated || '') + ':' + BET99.length
+    + '|bol:' + (BOLMETA.generated || '') + ':' + BETONLINE.length
+    + '|si:' + (SIMETA.generated || '') + ':' + SPORTS_INTERACTION.length;
 
   var state = load();
   save();
@@ -28,10 +40,18 @@
   }
   function safeUrl(u) { return /^https?:\/\//i.test(u || '') ? u : ''; }
 
+  function allReal() {
+    var a = [];
+    [BET99, BETONLINE, SPORTS_INTERACTION].forEach(function (list) {
+      if (Array.isArray(list) && list.length) a = a.concat(list);
+    });
+    return a;
+  }
+  function mergeOpts(includeEst) {
+    return { corrections: BMETA.corrections, includeEstimates: includeEst, real: allReal() };
+  }
   function shipped(includeEst) {
-    var out = GB.bundledCopy(BUNDLE);
-    if (includeEst) out = out.concat(GB.bundledCopy(BACKFILL));
-    return out;
+    return GB.mergeShipped([], BUNDLE, BACKFILL, mergeOpts(includeEst)).picks;
   }
 
   // Saved state with picks wins (your edits and imports). New shipped data (bundle ids not seen
@@ -46,8 +66,7 @@
         if (Array.isArray(d.picks) && d.picks.length) {
           d.settings = fillSettings(settings || {});
           if (d.settings.shipped !== SHIPPED) {
-            d.picks = GB.mergeShipped(d.picks, BUNDLE, BACKFILL,
-              { corrections: BMETA.corrections, includeEstimates: d.settings.includeEstimates }).picks;
+            d.picks = GB.mergeShipped(d.picks, BUNDLE, BACKFILL, mergeOpts(d.settings.includeEstimates)).picks;
             d.settings.shipped = SHIPPED;
           }
           return d;
@@ -121,6 +140,24 @@
   function byOrder(picks) { return picks.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }); }
   function estPill(n) {
     return '<span class="est" title="' + esc(EST_TITLE) + '">est.' + (n && n > 1 ? ' ' + n : '') + '</span>';
+  }
+  function b99Pill() { return '<span class="b99" title="' + esc(B99_TITLE) + '">BET99</span>'; }
+  function bolPill() { return '<span class="bol" title="' + esc(BOL_TITLE) + '">BetOnline</span>'; }
+  function siPill() { return '<span class="si" title="' + esc(SI_TITLE) + '">SI</span>'; }
+  function sourcePills(p) {
+    if (!p) return '';
+    if (p.source === 'bet99') return ' ' + b99Pill();
+    if (p.source === 'betonline') return ' ' + bolPill();
+    if (p.source === 'sports-interaction') return ' ' + siPill() + (p.freeBet ? ' <span class="est" title="Free bet: stake did not cost cash">free</span>' : '');
+    if (p.source === 'x-estimate') return ' ' + estPill();
+    return '';
+  }
+  function oddsText(p) {
+    if (p && p.oddsSource === 'implied' && p.impliedDecimal) return Number(p.impliedDecimal).toFixed(2) + ' implied';
+    return GB.formatOdds(p.odds, view()) || '–';
+  }
+  function marketText(p) {
+    return (p && p.marketLabel) ? p.marketLabel : (p && p.market) || '';
   }
   function tourTag(t) { return '<span class="ttag t-' + esc(GB.normName(t).replace(/ /g, '-')) + '">' + esc(t) + '</span>'; }
   function finishText(p) {
@@ -203,9 +240,9 @@
       shot(p) +
       '<div class="pc-main">' +
         '<div class="pc-bar"><span class="pc-name">' + esc(p.pick) + '</span><span class="pc-tag">' + esc(p.market) + '</span></div>' +
-        '<div class="pc-event">' + esc(p.tournament) + (p.source === 'x-estimate' ? ' ' + estPill() : '') + '</div>' +
+        '<div class="pc-event">' + esc(p.tournament) + sourcePills(p) + '</div>' +
         '<dl class="pc-stats">' +
-          '<div><dt>Odds</dt><dd>' + esc(GB.formatOdds(p.odds, view()) || '–') + '</dd></div>' +
+          '<div><dt>Odds</dt><dd>' + esc(oddsText(p)) + '</dd></div>' +
           '<div><dt>Stake</dt><dd>' + esc(GB.fmtUnits(p.units)) + '</dd></div>' +
           '<div><dt>Finish</dt><dd>' + esc(finishText(p)) + '</dd></div>' +
           '<div><dt>P/L</dt><dd class="' + cls(pl) + '">' + (p.result === 'pending' ? 'Open' : units(pl, true)) + '</dd></div>' +
@@ -242,7 +279,7 @@
     $('#week-head').innerHTML =
       '<p class="kicker">' + (isHome ? (info.thisWeekHasPicks ? 'This week' : 'Most recent event') : 'Event') + '</p>' +
       '<h3 class="ev-big">' + esc(e.tournament) + '</h3>' +
-      '<p class="ev-sub">' + tourTag(e.tour) + ' <span>' + esc(niceDate(e.date)) + '</span>' + (e.estimates ? ' ' + estPill() : '') + '</p>' +
+      '<p class="ev-sub">' + tourTag(e.tour) + ' <span>' + esc(niceDate(e.date)) + '</span>' + (e.picks && e.picks.some(function (x) { return x.source === 'bet99'; }) ? ' ' + b99Pill() : '') + (e.picks && e.picks.some(function (x) { return x.source === 'betonline'; }) ? ' ' + bolPill() : '') + (e.picks && e.picks.some(function (x) { return x.source === 'sports-interaction'; }) ? ' ' + siPill() : '') + (e.estimates ? ' ' + estPill() : '') + '</p>' +
       '<p class="ev-line"><span class="ev-pl-big ' + cls(s.profit) + '">' + (s.settled ? units(s.profit, true) : 'Pending') + '</span>' +
       ' <span class="muted">' + e.picks.length + ' pick' + (e.picks.length === 1 ? '' : 's') + ' · ' + record(s) + ' · ' + units(s.staked) + ' staked' +
       (s.pending ? ' · ' + s.pending + ' pending' : '') + '</span></p>';
@@ -274,8 +311,8 @@
     var shown = list.slice(0, ui.limit);
     $('#pick-list').innerHTML = shown.map(function (p) {
       return '<li><button type="button" data-id="' + esc(p.id) + '">' + avatars(p, 36) +
-        '<span class="p-name">' + esc(p.pick) + (p.source === 'x-estimate' ? ' ' + estPill() : '') + '</span>' +
-        '<span class="p-odds">' + esc(GB.formatOdds(p.odds, view())) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
+        '<span class="p-name">' + esc(p.pick) + sourcePills(p) + '</span>' +
+        '<span class="p-odds">' + esc(oddsText(p)) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
         '<span class="p-meta">' + esc(p.market) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + '</span>' +
         '<span class="p-res">' + resultText(p) + '</span></button></li>';
     }).join('');
@@ -295,9 +332,8 @@
           byOrder(e.picks).map(function (p) {
             var pl = GB.pickProfit(p);
             var link = safeUrl(p.link);
-            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(p.pick) + '</a>' : esc(p.pick);
-            return '<tr><td class="who">' + avatars(p, 24) + name + (p.source === 'x-estimate' ? ' ' + estPill() : '') +
-              '</td><td>' + esc(p.market) + '</td><td class="n">' + esc(GB.formatOdds(p.odds, view())) + '</td><td class="n">' + esc(GB.fmtUnits(p.units)) +
+            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(p.pick) + '</a>' : esc(p.pick);      return '<tr><td class="who">' + avatars(p, 24) + name + sourcePills(p) +
+        '</td><td>' + esc(marketText(p)) + '</td><td class="n">' + esc(oddsText(p)) + '</td><td class="n">' + esc(GB.fmtUnits(p.units)) +
               '</td><td><span class="tag ' + p.result + '">' + p.result + '</span></td><td class="n ' + cls(pl) + '">' + (p.result === 'pending' ? '–' : units(pl, true)) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           '<button type="button" class="btn btn-quiet btn-sm" data-week="' + esc(e.key) + '">Open as cards</button></div>';
@@ -370,9 +406,22 @@
     ];
     $('#sum-ledger').innerHTML = rows.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd></div>'; }).join('');
     var nEst = picks.filter(function (p) { return p.source === 'x-estimate'; }).length;
-    $('#stats-est-note').innerHTML = state.settings.includeEstimates
-      ? (nEst ? 'Includes ' + nEst + ' ' + estPill() + ' picks rebuilt from X betting cards (stakes assumed, results from final leaderboards). Turn them off under Data to see the sheet-only numbers.' : 'No estimated picks in this view.')
-      : 'X-card estimates are switched off (Data tab): these are sheet and manually entered picks only.';
+    var n99 = picks.filter(function (p) { return p.source === 'bet99'; }).length;
+    var nBol = picks.filter(function (p) { return p.source === 'betonline'; }).length;
+    var nSi = picks.filter(function (p) { return p.source === 'sports-interaction'; }).length;
+    var bits = [];
+    if (n99) bits.push(n99 + ' ' + b99Pill() + ' real bets (CAD).');
+    if (nBol) bits.push(nBol + ' ' + bolPill() + ' real bets (USD).');
+    if (nSi) bits.push(nSi + ' ' + siPill() + ' real bets (CAD).');
+    if (n99 || nBol || nSi) bits.push('1u = $20 in the currency of the book (USD or CAD).');
+    if (state.settings.includeEstimates) {
+      bits.push(nEst
+        ? nEst + ' unmatched ' + estPill() + ' picks remain from X betting cards. Turn them off under Data.'
+        : 'No estimated picks in this view.');
+    } else {
+      bits.push('X-card estimates are switched off (Data tab). Real book bets stay.');
+    }
+    $('#stats-est-note').innerHTML = bits.join(' ');
     statTable('t-season', 'Season', GB.groupSummary(picks, function (p) { return (p.date || '????').slice(0, 4); }).sort(function (a, b) { return a.key < b.key ? 1 : -1; }));
     statTable('t-tour', 'Tour', GB.groupSummary(picks, tourOfPick, GB.TOURS));
     statTable('t-market', 'Market', GB.groupSummary(picks, function (p) { return p.market; }, GB.MARKETS));
@@ -425,6 +474,15 @@
     $$('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.odds === view())); });
     $('#opt-estimates').checked = state.settings.includeEstimates;
     $('#opt-estimates').disabled = !BACKFILL.length;
+    if ($('#real-note')) {
+      var parts = [];
+      if (BET99.length) parts.push(BET99.length + ' ' + b99Pill() + ' golf bets (CAD).');
+      if (BETONLINE.length) parts.push(BETONLINE.length + ' ' + bolPill() + ' golf bets (USD). 17 BetOnline rows already in the sheet were left out.');
+      if (SPORTS_INTERACTION.length) parts.push(SPORTS_INTERACTION.length + ' ' + siPill() + ' golf bets (CAD, batch 1; more may be added later).');
+      parts.push('1u = $20 in the currency of the book (USD at BetOnline, CAD at BET99 and Sports Interaction). The ledger is shown in units, not dollars.');
+      parts.push('An X-card estimate is replaced only when a real row matches that pick; otherwise it is kept.');
+      $('#real-note').innerHTML = parts.join(' ');
+    }
     renderTours();
     renderWeek(); renderEvents(); renderPicks();
     if (current() === 'stats') renderStats();
@@ -467,8 +525,14 @@
     f.closing.value = p ? GB.formatAmerican(p.closing) : '';
     f.notes.value = p ? p.notes : '';
     var note = $('#pl-note'), msg = [];
-    if (p && typeof p.pl === 'number') msg.push('Profit comes from ' + (p.source === 'x-estimate' ? 'the estimate' : 'your old sheet') + ' (' + units(p.pl, true) + '). Changing the result here switches it to the odds maths.');
+    if (p && typeof p.pl === 'number') {
+      var src = p.source === 'bet99' ? 'the BET99 payout' : p.source === 'betonline' ? 'the BetOnline payout' : p.source === 'sports-interaction' ? 'the Sports Interaction payout' : p.source === 'x-estimate' ? 'the estimate' : 'your old sheet';
+      msg.push('Profit comes from ' + src + ' (' + units(p.pl, true) + '). Changing the result here switches it to the odds maths.');
+    }
     if (p && p.source === 'x-estimate') msg.push('This is an X-card estimate; saving an edit turns it into your own pick.');
+    if (p && p.source === 'bet99') msg.push('This is a real BET99 bet. The export had no player name. Winner odds are implied from the payout. Saving an edit turns it into your own pick.');
+    if (p && p.source === 'betonline') msg.push('This is a real BetOnline bet. Saving an edit turns it into your own pick.');
+    if (p && p.source === 'sports-interaction') msg.push('This is a real Sports Interaction bet' + (p.freeBet ? ' (free bet: the stake did not cost cash)' : '') + '. Saving an edit turns it into your own pick.');
     note.hidden = !msg.length; note.textContent = msg.join(' ');
     dlg.showModal();
     setTimeout(function () { (p ? f.result : f.pick).focus(); }, 0);
@@ -501,6 +565,7 @@
         Object.keys(data).forEach(function (k) { p[k] = k === 'tournament' || k === 'pick' || k === 'book' || k === 'link' || k === 'notes' ? String(data[k]).trim() : data[k]; });
         // An edited estimate becomes the user's own pick (kept on reload, counted even with estimates off).
         if (p.source === 'x-estimate') { p.source = 'edited-estimate'; p.fromEstimate = p.id; p.id = 'u' + p.id; }
+      if (p.source === 'bet99' || p.source === 'betonline' || p.source === 'sports-interaction') { p.fromBook = p.id; p.source = 'edited-' + p.source; p.id = 'u' + p.id; }
       }
     } else {
       state.picks.push(GB.makePick(data));
@@ -574,16 +639,16 @@
   $('#btn-reset').addEventListener('click', function () {
     var fresh = shipped(state.settings.includeEstimates);
     if (!fresh.length) { report('No bundled data found in this copy of the app.'); return; }
-    if (!confirm('This replaces the picks in this browser with the bundled 2022–2026 history' + (state.settings.includeEstimates && BACKFILL.length ? ' plus the X-card estimates' : '') + '. Your later edits in this browser will be lost. Continue?')) return;
+    if (!confirm('This replaces the picks in this browser with the bundled 2022–2026 history' + (allReal().length ? ' plus real book bets' : '') + (state.settings.includeEstimates ? ' plus unmatched X-card estimates' : '') + '. Your later edits in this browser will be lost. Continue?')) return;
     state.picks = fresh; state.settings.shipped = SHIPPED; ui.openEvent = null; ui.weekKey = null; save(); renderAll();
-    report('Restored the bundled history: ' + fresh.length + ' picks' + (state.settings.includeEstimates && BACKFILL.length ? ' (including ' + BACKFILL.length + ' estimates)' : '') + '.');
+    report('Restored the bundled history: ' + fresh.length + ' picks.');
   });
   $('#opt-estimates').addEventListener('change', function (e) {
     var on = e.target.checked;
     state.settings.includeEstimates = on;
-    state.picks = GB.mergeShipped(state.picks, [], BACKFILL, { includeEstimates: on }).picks;
+    state.picks = GB.mergeShipped(state.picks, [], BACKFILL, mergeOpts(on)).picks;
     ui.weekKey = null; save(); renderAll();
-    report(on ? 'X-card estimates are included (' + BACKFILL.length + ' picks).' : 'X-card estimates are hidden and left out of every total.');
+    report(on ? 'Unmatched X-card estimates are included.' : 'X-card estimates are hidden and left out of every total. Real book bets stay.');
   });
 
   /* ---------- card actions ---------- */
