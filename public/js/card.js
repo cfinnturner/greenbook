@@ -4,6 +4,9 @@
   'use strict';
   var W = 1600, H = 900;
   var C = { paper: '#F3F1EC', stone: '#DAD6CD', ink: '#1F1E1C', sage: '#6E8A6A', slate: '#686F76', rule: 'rgba(31,30,28,0.16)' };
+  // Same palette as the initials tiles in the app (.ini.h0 ... .h5). Headshots are NOT drawn:
+  // initials keep the canvas untainted so toBlob() always works.
+  var HUES = ['#2F4A3A', '#6E8A6A', '#8A6E4B', '#4B6A8A', '#7A4B6A', '#5E5A52'];
   var SERIF = '"Instrument Serif", Georgia, serif', SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
 
   function fit(ctx, text, maxW) {
@@ -22,7 +25,7 @@
     } catch (e) { /* fall back to system fonts */ }
   }
 
-  // opts: { title, subtitle, picks: [{pick, market, oddsText, unitsText}] }
+  // opts: { title, subtitle, picks: [{pick, market, oddsText, unitsText, initials?, hue?}] }
   async function drawCard(canvas, opts) {
     await loadFonts();
     canvas.width = W; canvas.height = H;
@@ -30,7 +33,7 @@
     ctx.fillStyle = C.paper; ctx.fillRect(0, 0, W, H);
 
     // sage turf band on the left edge, like the spine of a yardage book
-    ctx.fillStyle = C.sage; ctx.fillRect(0, 0, 18, H);
+    ctx.fillStyle = '#2F4A3A'; ctx.fillRect(0, 0, 18, H);
 
     var L = 96, R = W - 96;
     ctx.textBaseline = 'alphabetic';
@@ -48,7 +51,7 @@
 
     // column layout
     var cols = { pick: L, market: L + 640, odds: R - 230, units: R };
-    var top = 330, bottom = H - 140;
+    var top = 350, bottom = H - 140;
     ctx.strokeStyle = C.ink; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(L, top - 30); ctx.lineTo(R, top - 30); ctx.stroke();
     ctx.fillStyle = C.slate; ctx.font = '600 18px ' + SANS;
@@ -63,8 +66,18 @@
     var big = Math.max(22, Math.min(36, rowH * 0.53));
     for (var i = 0; i < shown; i++) {
       var p = picks[i], y = top + rowH * i + rowH * 0.62;
+      var nameX = cols.pick;
+      if (p.initials) {
+        var r = Math.min(24, rowH * 0.36), cx = cols.pick + r, cy = top + rowH * i + rowH * 0.5;
+        ctx.fillStyle = HUES[(p.hue || 0) % HUES.length];
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#F3F1EC'; ctx.font = '700 ' + Math.round(r * 0.8) + 'px ' + SANS;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.initials, cx, cy + 1);
+        ctx.textBaseline = 'alphabetic';
+        nameX = cols.pick + r * 2 + 18;
+      }
       ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = '600 ' + big + 'px ' + SANS;
-      ctx.fillText(fit(ctx, p.pick, cols.market - cols.pick - 30), cols.pick, y);
+      ctx.fillText(fit(ctx, p.pick, cols.market - nameX - 30), nameX, y);
       ctx.font = '400 ' + (big * 0.82) + 'px ' + SANS; ctx.fillStyle = C.slate;
       ctx.fillText(fit(ctx, p.market, cols.odds - cols.market - 200), cols.market, y);
       ctx.textAlign = 'right'; ctx.fillStyle = C.ink; ctx.font = '600 ' + big + 'px ' + SANS;

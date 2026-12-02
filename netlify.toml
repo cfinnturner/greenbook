@@ -9,5 +9,5 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     X-Frame-Options = "DENY"
-    # connect-src 'none': the app makes no network requests (only Google Fonts load).
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    # connect-src 'none': the app makes no network requests (only Google Fonts and PGA Tour headshot images load).
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"

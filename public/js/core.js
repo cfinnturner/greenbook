@@ -697,6 +697,7 @@
     (backfill || []).forEach(function (p) { backById[p.id] = p; });
     (saved || []).forEach(function (p) {
       if (p.source === 'x-estimate') return; // re-added fresh below
+      if (p.fromEstimate) ids[p.fromEstimate] = 1; // an estimate the user edited replaces the original
       var c = corr[p.id];
       if (c && p.odds === c[0]) { p.odds = c[1]; corrected++; }
       ids[p.id] = 1; out.push(p);

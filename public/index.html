@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F3F1EC">
+<meta name="theme-color" content="#2F4A3A">
+<meta name="referrer" content="no-referrer">
 <meta name="description" content="GreenBook: a yardage book for golf picks. Tracks picks only; it does not place bets.">
 <title>GreenBook</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,8 +13,8 @@
 <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-<div class="page">
-  <header class="masthead">
+<header class="band">
+  <div class="band-in">
     <div>
       <h1 class="brand">GreenBook</h1>
       <p class="tagline">Yardage book for golf picks</p>
@@ -23,27 +24,41 @@
       <button type="button" data-odds="decimal" aria-pressed="false">Dec</button>
       <button type="button" data-odds="implied" aria-pressed="false">%</button>
     </div>
-  </header>
+  </div>
+</header>
+<div class="tourbar" id="tourbar">
+  <div class="tourbar-in">
+    <div class="tours" role="group" aria-label="Tour" id="tour-switch"></div>
+  </div>
+</div>
 
+<div class="page">
   <main>
-    <!-- SUMMARY -->
-    <section class="view" id="view-book" aria-labelledby="h-book">
-      <h2 class="eyebrow" id="h-book">All time</h2>
-      <div class="verdict">
-        <div class="verdict-num" id="sum-profit">0.00u</div>
-        <p class="verdict-line" id="sum-line">No settled picks yet.</p>
+    <!-- WEEK (home) -->
+    <section class="view" id="view-week" aria-labelledby="h-week">
+      <h2 class="sr" id="h-week">This week</h2>
+      <div class="banner" id="week-banner" hidden></div>
+      <div class="season-strip" id="week-season"></div>
+      <div class="ev-nav">
+        <button type="button" class="arrow" id="ev-prev" aria-label="Older event">‹</button>
+        <div class="ev-pick">
+          <label class="sr" for="ev-search">Find an event</label>
+          <input type="search" id="ev-search" placeholder="Find an event" autocomplete="off">
+          <label class="sr" for="ev-select">Event</label>
+          <select id="ev-select"></select>
+        </div>
+        <button type="button" class="arrow" id="ev-next" aria-label="Newer event">›</button>
       </div>
-      <dl class="ledger" id="sum-ledger"></dl>
+      <div class="ev-title" id="week-head"></div>
+      <div class="cards" id="week-cards"></div>
+      <p class="empty" id="week-empty" hidden>No picks for this tour yet.</p>
+    </section>
 
-      <h2 class="eyebrow">By market</h2>
-      <div class="sheet-wrap">
-        <table class="sheet" id="market-table">
-          <thead><tr><th>Market</th><th class="n">Bets</th><th class="n">Staked</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">CLV</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <p class="fine">ROI = profit ÷ units staked on settled picks (win, loss, push). Void and pending are left out.
-        CLV = implied chance at the closing odds minus implied chance at the odds you took, averaged over picks that have closing odds (points; relative change in brackets). Positive means you beat the close.</p>
+    <!-- EVENTS -->
+    <section class="view" id="view-events" hidden aria-labelledby="h-events">
+      <h2 class="eyebrow" id="h-events">Event history</h2>
+      <ol class="events" id="event-list"></ol>
+      <p class="empty" id="events-empty" hidden>No events yet.</p>
     </section>
 
     <!-- PICKS -->
@@ -65,13 +80,6 @@
       <button type="button" class="btn btn-quiet" id="btn-more" hidden>Show more</button>
     </section>
 
-    <!-- EVENTS -->
-    <section class="view" id="view-events" hidden aria-labelledby="h-events">
-      <h2 class="eyebrow" id="h-events">Event history</h2>
-      <ol class="events" id="event-list"></ol>
-      <p class="empty" id="events-empty" hidden>No events yet.</p>
-    </section>
-
     <!-- WEEKLY CARD -->
     <section class="view" id="view-card" hidden aria-labelledby="h-card">
       <h2 class="eyebrow" id="h-card">Weekly card</h2>
@@ -84,7 +92,30 @@
       </div>
       <label class="field"><span>Caption (for you to paste)</span><textarea id="card-caption" rows="7" readonly></textarea></label>
       <p class="fine" id="card-status" role="status"></p>
-      <p class="fine">Draft only. GreenBook never posts anywhere. Download or copy, then post it yourself.</p>
+      <p class="fine">Draft only. GreenBook never posts anywhere. Download or copy, then post it yourself.
+        The PNG uses initials instead of headshots so it always exports cleanly.</p>
+    </section>
+
+    <!-- STATS (all time) -->
+    <section class="view" id="view-stats" hidden aria-labelledby="h-stats">
+      <div class="row-between">
+        <h2 class="eyebrow" id="h-stats">Stats</h2>
+        <label class="inline-field"><span>Season</span><select id="stats-season"></select></label>
+      </div>
+      <div class="season-strip" id="stats-season-strip"></div>
+      <dl class="ledger" id="sum-ledger"></dl>
+      <p class="fine" id="stats-est-note"></p>
+      <div class="stat-grid">
+        <div><h3 class="eyebrow">By season</h3><div class="sheet-wrap"><table class="sheet dense" id="t-season"></table></div></div>
+        <div><h3 class="eyebrow">By tour</h3><div class="sheet-wrap"><table class="sheet dense" id="t-tour"></table></div></div>
+        <div><h3 class="eyebrow">By market</h3><div class="sheet-wrap"><table class="sheet dense" id="t-market"></table></div></div>
+        <div><h3 class="eyebrow">By odds band</h3><div class="sheet-wrap"><table class="sheet dense" id="t-band"></table></div></div>
+        <div><h3 class="eyebrow">Top winning players <small>(min 3 bets)</small></h3><div class="sheet-wrap"><table class="sheet dense" id="t-top"></table></div></div>
+        <div><h3 class="eyebrow">Top losing players <small>(min 3 bets)</small></h3><div class="sheet-wrap"><table class="sheet dense" id="t-bottom"></table></div></div>
+      </div>
+      <p class="fine">Click a column heading to sort. ROI = profit ÷ units staked on settled picks (win, loss, push). Void and pending are left out.
+        Old-sheet profit comes from the sheet's own result column (dead heats and each-way included).
+        CLV = implied chance at the closing odds minus implied chance at the odds you took, averaged over picks that have closing odds.</p>
     </section>
 
     <!-- DATA -->
@@ -92,6 +123,11 @@
       <h2 class="eyebrow">Bundled history</h2>
       <p class="prose">GreenBook ships with Finn's 2022–2026 golf picks already loaded. Imports and edits still work and are saved in this browser.
         <b>Reset to bundled data</b> puts the original bundled set back.</p>
+      <label class="toggle"><input type="checkbox" id="opt-estimates" checked>
+        <span>Include X-card estimates <span class="est" title="Estimated from an X betting card: stake assumed, result from the final leaderboard">est.</span></span></label>
+      <p class="fine" id="est-note">Picks rebuilt from Finn's X betting cards for 2026 events missing from the sheet. Stakes are assumed (to win 50u) and
+        results come from the final leaderboards. Turn this off to hide them and leave them out of every total.
+        To remove them for good, delete <code>public/js/backfill-x.js</code> and its script tag.</p>
       <div class="actions">
         <button type="button" class="btn" id="btn-reset">Reset to bundled data</button>
       </div>
@@ -120,7 +156,8 @@
         <button type="button" class="btn" id="btn-export">Export CSV</button>
         <button type="button" class="btn btn-danger" id="btn-clear">Delete all picks</button>
       </div>
-      <p class="fine">Your data lives in this browser's storage. Export now and then as a backup; clearing browser data deletes it.</p>
+      <p class="fine">Your data lives in this browser's storage. Export now and then as a backup; clearing browser data deletes it.
+        Headshots load from the PGA Tour's public image server; players without one show initials.</p>
     </section>
   </main>
 
@@ -128,10 +165,11 @@
 </div>
 
 <nav class="tabbar" aria-label="Sections">
-  <button type="button" data-view="book" aria-current="page">Book</button>
-  <button type="button" data-view="picks">Picks</button>
+  <button type="button" data-view="week" aria-current="page">Week</button>
   <button type="button" data-view="events">Events</button>
+  <button type="button" data-view="picks">Picks</button>
   <button type="button" data-view="card">Card</button>
+  <button type="button" data-view="stats">Stats</button>
   <button type="button" data-view="data">Data</button>
 </nav>
 
@@ -168,6 +206,11 @@
 <script src="js/xlsx.js"></script>
 <script src="js/card.js"></script>
 <script src="js/bundled-picks.js"></script>
+<!-- Estimated picks from Finn's X betting cards. Delete this line and the file to remove them. -->
+<script src="js/backfill-x.js"></script>
+<script src="js/player-ids.js"></script>
+<script src="js/tour-map.js"></script>
+<script src="js/current-event.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
