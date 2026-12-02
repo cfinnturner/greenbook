@@ -198,7 +198,20 @@
       importKey: f.importKey || '',
       tour: f.tour || undefined,
       source: f.source || undefined,
-      finish: f.finish === undefined || f.finish === null ? undefined : f.finish
+      finish: f.finish === undefined || f.finish === null ? undefined : f.finish,
+      oddsSource: f.oddsSource || undefined,
+      impliedDecimal: f.impliedDecimal === undefined ? undefined : f.impliedDecimal,
+      marketLabel: f.marketLabel || undefined,
+      currency: f.currency || undefined,
+      stakeAmount: f.stakeAmount === undefined ? undefined : f.stakeAmount,
+      payoutAmount: f.payoutAmount === undefined ? undefined : f.payoutAmount,
+      toWinAmount: f.toWinAmount === undefined ? undefined : f.toWinAmount,
+      freeBet: f.freeBet || undefined,
+      decimalOdds: f.decimalOdds === undefined ? undefined : f.decimalOdds,
+      originalPick: f.originalPick || undefined,
+      resolvedFrom: f.resolvedFrom || undefined,
+      resolvedHow: f.resolvedHow || undefined,
+      inferred: f.inferred || undefined
     };
   }
 
@@ -666,6 +679,9 @@
   function playerTable(picks, minBets) {
     var g = {};
     picks.forEach(function (p) {
+      // Anonymous book rows (BET99 with no player name, truncated screenshot names)
+      // must not appear as a fake player or get mixed into a real player's totals.
+      if (isAnonymousPick(p) || isTruncatedPick(p)) return;
       var k = normName(p.pick); if (!k) return;
       (g[k] = g[k] || { name: p.pick, picks: [] }).picks.push(p);
     });
@@ -688,16 +704,150 @@
   // saved: picks in localStorage. bundle/backfill: shipped arrays. Adds bundled picks with new ids,
   // applies odds corrections to untouched saved copies, and adds/refreshes x-estimate picks
   // (removes them all when includeEstimates is false). Never overwrites a saved edit of a sheet pick.
+  // Real book rows (opts.real: BET99, BetOnline, and later Sports Interaction) are always included.
+  // An x-estimate is dropped only when a real row matches that pick (same event, and same player
+  // when the book shows one; anonymous BET99 rows match by stake/odds closeness). Unmatched
+  // estimates are kept. Real bets that were not on the X card are added.
+  function eventSlug(name) {
+    return norm(String(name || '').replace(/\b20\d{2}\b/g, ' ')).replace(/^(the)\s+/, '');
+  }
+
+  function namesLikelySame(a, b) {
+    var na = normName(a), nb = normName(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    var pa = na.split(' ').filter(Boolean), pb = nb.split(' ').filter(Boolean);
+    if (!pa.length || !pb.length) return false;
+    if (pa[pa.length - 1] !== pb[pb.length - 1]) return false;
+    var fa = firstNameCanon(pa[0]), fb = firstNameCanon(pb[0]);
+    return fa === fb || fa.indexOf(fb) === 0 || fb.indexOf(fa) === 0;
+  }
+  // Dave is not a prefix of David (unlike Cam/Cameron), so map a few short names.
+  function firstNameCanon(n) {
+    var map = { dave: 'david', kris: 'kristoffer' };
+    return map[n] || n;
+  }
+
+  function isTruncatedPick(p) {
+    var raw = String((p && p.pick) || '');
+    return raw.indexOf('\u2026') >= 0 || /\.\.\.\s*$/.test(raw);
+  }
+  function isAnonymousPick(p) {
+    // normName strips digits, so "BET99 bet" becomes "bet bet".
+    var raw = String((p && p.pick) || '').trim();
+    if (isTruncatedPick(p)) return true;
+    var n = normName(raw);
+    if (!n) return true;
+    if (/^bet\s*99\s*bet$/i.test(raw) || n === 'bet bet' || n === 'bet99 bet') return true;
+    if (/^betonline\s*bet$/i.test(raw) || n === 'betonline bet') return true;
+    return false;
+  }
+
+  function marketFamily(p) {
+    var m = String((p && (p.marketLabel || p.market)) || '').toLowerCase();
+    if (/first-round|1st round|^frl\b/.test(m)) return 'frl';
+    if (/top\s*10/.test(m)) return 'top10';
+    if (/top\s*5/.test(m)) return 'top5';
+    if (/w\/o|without/.test(m)) return 'wo';
+    if (/after r|live outright/.test(m)) return 'live';
+    return 'outright';
+  }
+
+  // Real book row that should replace this x-estimate, or null. `used` is a map of already-matched real ids.
+  function matchRealToEstimate(est, reals, used) {
+    used = used || {};
+    var slug = eventSlug(est.tournament);
+    var fam = marketFamily(est);
+    var cands = (reals || []).filter(function (r) {
+      return r && !used[r.id] && eventSlug(r.tournament) === slug && marketFamily(r) === fam;
+    });
+    if (!cands.length) return null;
+    var named = cands.filter(function (r) { return !isAnonymousPick(r) && namesLikelySame(est.pick, r.pick); });
+    if (!named.length) return null;
+    var same = named.filter(function (r) { return r.result === est.result; });
+    var pool = same.length ? same : named;
+    pool.sort(function (a, b) { return Math.abs((a.units || 0) - (est.units || 0)) - Math.abs((b.units || 0) - (est.units || 0)); });
+    return pool[0];
+  }
+
+  function asAmericanOdds(o) {
+    var n = Number(o);
+    if (!n || !isFinite(n)) return 0;
+    // BET99 winners store implied American; a raw decimal under 100 is converted.
+    if (Math.abs(n) < 100) return decimalToAmerican(n) || 0;
+    return n;
+  }
+  function oddsClose(a, b, loose) {
+    if (!a || !b) return false;
+    var da = Math.abs(asAmericanOdds(a)), db = Math.abs(asAmericanOdds(b));
+    if (!da || !db) return false;
+    var ratio = Math.max(da, db) / Math.min(da, db);
+    return ratio <= (loose ? 1.15 : 1.03);
+  }
+  function unitsClose(a, b, loose) {
+    var ea = Number(a) || 0, eb = Number(b) || 0;
+    if (ea <= 0 || eb <= 0) return false;
+    var abs = Math.abs(ea - eb);
+    var ratio = Math.max(ea, eb) / Math.min(ea, eb);
+    // Loose: both a modest absolute gap and a close ratio, so 0.1u vs 0.2u is not a match.
+    if (loose) return abs <= 0.15 && ratio <= 1.25;
+    return abs <= 0.05 && ratio <= 1.10;
+  }
+
+  // Unique 1-1 matches of anonymous BET99 rows to leftover X-card estimates.
+  // Winners (implied odds): odds must be close; units are a tie-break only.
+  // Losers (no odds): units must be close. Assign only when a row has a single
+  // candidate and that estimate is not also a candidate for another row.
+  function inferAnonymousPlayers(estimates, reals, usedReal) {
+    usedReal = usedReal || {};
+    var anons = (reals || []).filter(function (r) {
+      return r && !usedReal[r.id] && isAnonymousPick(r) && !isTruncatedPick(r);
+    });
+    var ests = estimates || [];
+    function candidates(row) {
+      var slug = eventSlug(row.tournament);
+      return ests.filter(function (e) {
+        if (eventSlug(e.tournament) !== slug) return false;
+        if (e.result !== row.result) return false;
+        if (marketFamily(e) !== 'outright') return false;
+        if (row.odds) return oddsClose(row.odds, e.odds, true);
+        return unitsClose(row.units, e.units, true);
+      });
+    }
+    var unique = [];
+    anons.forEach(function (row) {
+      var c = candidates(row);
+      if (c.length === 1) unique.push({ row: row, est: c[0] });
+    });
+    var estCount = {};
+    unique.forEach(function (x) { estCount[x.est.id] = (estCount[x.est.id] || 0) + 1; });
+    var assigned = {};
+    unique.forEach(function (x) {
+      if (estCount[x.est.id] !== 1) return; // two BET99 rows claimed the same estimate
+      var exact = x.row.odds
+        ? oddsClose(x.row.odds, x.est.odds, false)
+        : unitsClose(x.row.units, x.est.units, false);
+      assigned[x.row.id] = {
+        pick: x.est.pick,
+        from: x.est.id,
+        quality: exact ? 'exact' : 'inferred'
+      };
+    });
+    return assigned;
+  }
+
+  var REAL_SOURCES = { bet99: 1, betonline: 1, 'sports-interaction': 1 };
+
   function mergeShipped(saved, bundle, backfill, opts) {
     opts = opts || {};
-    var out = [], ids = {}, added = 0, corrected = 0, estimates = 0;
+    var real = opts.real || [];
+    var out = [], ids = {}, added = 0, corrected = 0, estimates = 0, realsAdded = 0, estimatesReplaced = 0;
     var corr = {};
     (opts.corrections || []).forEach(function (c) { corr[c.id] = c.odds; });
-    var backById = {};
-    (backfill || []).forEach(function (p) { backById[p.id] = p; });
     (saved || []).forEach(function (p) {
       if (p.source === 'x-estimate') return; // re-added fresh below
-      if (p.fromEstimate) ids[p.fromEstimate] = 1; // an estimate the user edited replaces the original
+      if (REAL_SOURCES[p.source]) return; // re-added fresh below
+      if (p.fromEstimate) ids[p.fromEstimate] = 1;
       var c = corr[p.id];
       if (c && p.odds === c[0]) { p.odds = c[1]; corrected++; }
       ids[p.id] = 1; out.push(p);
@@ -706,13 +856,41 @@
       if (ids[p.id]) return;
       ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); added++;
     });
+    real.forEach(function (p) {
+      if (ids[p.id]) return;
+      ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); realsAdded++;
+    });
+    var used = {}, usedEst = {}, exactResolved = 0, inferredResolved = 0;
+    (backfill || []).forEach(function (p) {
+      var hit = matchRealToEstimate(p, real, used);
+      if (hit && !isAnonymousPick(hit)) {
+        used[hit.id] = 1;
+        usedEst[p.id] = 1;
+        if (opts.includeEstimates !== false) estimatesReplaced++;
+      }
+    });
+    var inferred = inferAnonymousPlayers((backfill || []).filter(function (p) { return !usedEst[p.id]; }), real, used);
+    out.forEach(function (row) {
+      var inf = inferred[row.id];
+      if (!inf) return;
+      used[row.id] = 1;
+      usedEst[inf.from] = 1;
+      row.originalPick = row.originalPick || row.pick;
+      row.pick = inf.pick;
+      row.resolvedFrom = inf.from;
+      row.resolvedHow = inf.quality; // 'exact' or 'inferred'
+      row.inferred = true;
+      if (inf.quality === 'exact') exactResolved++;
+      else inferredResolved++;
+      if (opts.includeEstimates !== false) estimatesReplaced++;
+    });
     if (opts.includeEstimates !== false) {
       (backfill || []).forEach(function (p) {
-        if (ids[p.id]) return;
+        if (ids[p.id] || usedEst[p.id]) return;
         ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); estimates++;
       });
     }
-    return { picks: out, added: added, corrected: corrected, estimates: estimates };
+    return { picks: out, added: added, corrected: corrected, estimates: estimates, real: realsAdded, estimatesReplaced: estimatesReplaced, exactResolved: exactResolved, inferredResolved: inferredResolved };
   }
 
   return {
@@ -720,7 +898,9 @@
     normName: normName, pickParts: pickParts, playerIds: playerIds, initials: initials, nameHue: nameHue,
     headshotUrl: headshotUrl, tourOf: tourOf, pickTour: pickTour, currentEvent: currentEvent,
     groupSummary: groupSummary, oddsBand: oddsBand, playerTable: playerTable, seasonSummary: seasonSummary,
-    mergeShipped: mergeShipped, fixPickName: fixPickName,
+    mergeShipped: mergeShipped, eventSlug: eventSlug, namesLikelySame: namesLikelySame,
+    isAnonymousPick: isAnonymousPick, isTruncatedPick: isTruncatedPick, marketFamily: marketFamily, matchRealToEstimate: matchRealToEstimate, inferAnonymousPlayers: inferAnonymousPlayers,
+    fixPickName: fixPickName,
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
     decimalToAmerican: decimalToAmerican, formatAmerican: formatAmerican, formatOdds: formatOdds,
