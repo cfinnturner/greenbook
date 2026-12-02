@@ -211,7 +211,12 @@
       originalPick: f.originalPick || undefined,
       resolvedFrom: f.resolvedFrom || undefined,
       resolvedHow: f.resolvedHow || undefined,
-      inferred: f.inferred || undefined
+      inferred: f.inferred || undefined,
+      sg: f.sg === undefined ? undefined : f.sg,
+      sgOtt: f.sgOtt === undefined ? undefined : f.sgOtt,
+      sgApp: f.sgApp === undefined ? undefined : f.sgApp,
+      sgArg: f.sgArg === undefined ? undefined : f.sgArg,
+      sgPut: f.sgPut === undefined ? undefined : f.sgPut
     };
   }
 
@@ -893,6 +898,62 @@
     return { picks: out, added: added, corrected: corrected, estimates: estimates, real: realsAdded, estimatesReplaced: estimatesReplaced, exactResolved: exactResolved, inferredResolved: inferredResolved };
   }
 
+  function resultsEventKey(p) {
+    return (p.date || '').slice(0, 4) + '|' + norm(p.tournament);
+  }
+  function lookupResult(p, results) {
+    results = results || (typeof self !== 'undefined' && self.GREENBOOK_RESULTS) || null;
+    if (!p || !results || !results.events) return null;
+    var ev = results.events[resultsEventKey(p)];
+    if (!ev || !ev.players) return null;
+    var names = pickParts(p.pick);
+    if (!names.length) names = [p.pick];
+    var hits = [];
+    names.forEach(function (n) {
+      var k = normName(n);
+      var rec = ev.players[k];
+      if (rec) { hits.push(rec); return; }
+      var keys = Object.keys(ev.players);
+      var found = keys.filter(function (pk) { return namesLikelySame(n, pk) || namesLikelySame(k, pk); });
+      if (found.length === 1) hits.push(ev.players[found[0]]);
+    });
+    if (!hits.length) return null;
+    return hits.length === 1 ? hits[0] : { finish: hits.map(function (h) { return h.finish; }).join(' / '), multi: hits };
+  }
+  function attachResults(picks, results) {
+    (picks || []).forEach(function (p) {
+      if (isAnonymousPick(p) || isTruncatedPick(p)) return;
+      var rec = lookupResult(p, results);
+      if (!rec) return;
+      if (rec.finish && (p.finish === undefined || p.finish === null || p.finish === '')) p.finish = rec.finish;
+      if (rec.sg !== undefined && rec.sg !== null && p.sg === undefined) p.sg = rec.sg;
+      if (rec.sgOtt !== undefined && rec.sgOtt !== null && p.sgOtt === undefined) p.sgOtt = rec.sgOtt;
+      if (rec.sgApp !== undefined && rec.sgApp !== null && p.sgApp === undefined) p.sgApp = rec.sgApp;
+      if (rec.sgArg !== undefined && rec.sgArg !== null && p.sgArg === undefined) p.sgArg = rec.sgArg;
+      if (rec.sgPut !== undefined && rec.sgPut !== null && p.sgPut === undefined) p.sgPut = rec.sgPut;
+      p.resultMeta = rec;
+    });
+    return picks;
+  }
+  function formatSg(n) {
+    if (n === undefined || n === null || n === '') return '';
+    var x = Number(n);
+    if (!isFinite(x)) return '';
+    var s = (x >= 0 ? '+' : '') + x.toFixed(2);
+    return s.replace(/(\.\d)0$/, '$1').replace(/\.00$/, '');
+  }
+  function formatSgLine(p) {
+    if (!p) return '';
+    var total = formatSg(p.sg);
+    if (!total) return '';
+    var bits = [];
+    if (p.sgOtt !== undefined && p.sgOtt !== null) bits.push('OTT ' + formatSg(p.sgOtt));
+    if (p.sgApp !== undefined && p.sgApp !== null) bits.push('APP ' + formatSg(p.sgApp));
+    if (p.sgArg !== undefined && p.sgArg !== null) bits.push('ARG ' + formatSg(p.sgArg));
+    if (p.sgPut !== undefined && p.sgPut !== null) bits.push('PUT ' + formatSg(p.sgPut));
+    return bits.length ? total + ' (' + bits.join(' · ') + ')' : total;
+  }
+
   return {
     TOURS: TOURS, ODDS_BANDS: ODDS_BANDS, PICK_FIXES: PICK_FIXES,
     normName: normName, pickParts: pickParts, playerIds: playerIds, initials: initials, nameHue: nameHue,
@@ -910,6 +971,9 @@
     picksFromTable: picksFromTable, picksFromLegacy: picksFromLegacy, looksLikeLegacy: looksLikeLegacy,
     detectLegacyOddsMode: detectLegacyOddsMode, legacyOddsToAmerican: legacyOddsToAmerican,
     importText: importText, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num,
-    bundledCopy: bundledCopy
+
+    bundledCopy: bundledCopy,
+    resultsEventKey: resultsEventKey, lookupResult: lookupResult, attachResults: attachResults,
+    formatSg: formatSg, formatSgLine: formatSgLine
   };
 });
