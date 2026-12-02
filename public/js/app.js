@@ -50,8 +50,13 @@
   function mergeOpts(includeEst) {
     return { corrections: BMETA.corrections, includeEstimates: includeEst, real: allReal() };
   }
+  function withResults(picks) {
+    var res = (typeof window !== 'undefined' && window.GREENBOOK_RESULTS) || null;
+    if (res) GB.attachResults(picks, res);
+    return picks;
+  }
   function shipped(includeEst) {
-    return GB.mergeShipped([], BUNDLE, BACKFILL, mergeOpts(includeEst)).picks;
+    return withResults(GB.mergeShipped([], BUNDLE, BACKFILL, mergeOpts(includeEst)).picks);
   }
 
   // Saved state with picks wins (your edits and imports). New shipped data (bundle ids not seen
@@ -66,7 +71,7 @@
         if (Array.isArray(d.picks) && d.picks.length) {
           d.settings = fillSettings(settings || {});
           if (d.settings.shipped !== SHIPPED) {
-            d.picks = GB.mergeShipped(d.picks, BUNDLE, BACKFILL, mergeOpts(d.settings.includeEstimates)).picks;
+            d.picks = withResults(GB.mergeShipped(d.picks, BUNDLE, BACKFILL, mergeOpts(d.settings.includeEstimates)).picks);
             d.settings.shipped = SHIPPED;
           }
           return d;
@@ -165,6 +170,13 @@
     if (p.finish !== undefined && p.finish !== null && p.finish !== '') return String(p.finish);
     return p.result === 'win' ? 'W' : '–';
   }
+  function sgText(p) { return GB.formatSgLine(p) || ''; }
+  function finishBits(p) {
+    var f = (p.finish !== undefined && p.finish !== null && p.finish !== '') ? String(p.finish) : '';
+    var sg = p.sg !== undefined && p.sg !== null ? GB.formatSg(p.sg) : '';
+    if (sg) sg = 'SG ' + sg;
+    return [f, sg].filter(Boolean).join(' · ');
+  }
 
   /* ---------- headshots ---------- */
   var SILHOUETTE = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="15" r="7.5"/><path d="M5 40c1.5-9 7.5-13.5 15-13.5S33.5 31 35 40z"/></svg>';
@@ -246,6 +258,7 @@
           '<div><dt>Odds</dt><dd>' + esc(oddsText(p)) + '</dd></div>' +
           '<div><dt>Stake</dt><dd>' + esc(GB.fmtUnits(p.units)) + '</dd></div>' +
           '<div><dt>Finish</dt><dd>' + esc(finishText(p)) + '</dd></div>' +
+          (sgText(p) ? '<div><dt>SG</dt><dd>' + esc(sgText(p)) + '</dd></div>' : '') +
           '<div><dt>P/L</dt><dd class="' + cls(pl) + '">' + (p.result === 'pending' ? 'Open' : units(pl, true)) + '</dd></div>' +
         '</dl></div></button></article>';
   }
@@ -314,7 +327,7 @@
       return '<li><button type="button" data-id="' + esc(p.id) + '">' + avatars(p, 36) +
         '<span class="p-name">' + esc(p.pick) + sourcePills(p) + '</span>' +
         '<span class="p-odds">' + esc(oddsText(p)) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
-        '<span class="p-meta">' + esc(p.market) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + '</span>' +
+        '<span class="p-meta">' + esc(p.market) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + (finishBits(p) ? ' · ' + esc(finishBits(p)) : '') + '</span>' +
         '<span class="p-res">' + resultText(p) + '</span></button></li>';
     }).join('');
     $('#picks-empty').hidden = scoped().length > 0;
@@ -329,12 +342,14 @@
       var s = e.summary, open = ui.openEvent === e.key;
       var body = '';
       if (open) {
-        body = '<div class="ev-body"><div class="sheet-wrap"><table class="sheet dense"><thead><tr><th>Pick</th><th>Market</th><th class="n">Odds</th><th class="n">Units</th><th>Result</th><th class="n">P/L</th></tr></thead><tbody>' +
+        body = '<div class="ev-body"><div class="sheet-wrap"><table class="sheet dense"><thead><tr><th>Pick</th><th>Market</th><th class="n">Odds</th><th class="n">Units</th><th>Finish</th><th>SG</th><th>Result</th><th class="n">P/L</th></tr></thead><tbody>' +
           byOrder(e.picks).map(function (p) {
             var pl = GB.pickProfit(p);
             var link = safeUrl(p.link);
-            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(p.pick) + '</a>' : esc(p.pick);      return '<tr><td class="who">' + avatars(p, 24) + name + sourcePills(p) +
+            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(p.pick) + '</a>' : esc(p.pick);
+            return '<tr><td class="who">' + avatars(p, 24) + name + sourcePills(p) +
         '</td><td>' + esc(marketText(p)) + '</td><td class="n">' + esc(oddsText(p)) + '</td><td class="n">' + esc(GB.fmtUnits(p.units)) +
+              '</td><td>' + esc(p.finish || '–') + '</td><td>' + esc(p.sg !== undefined && p.sg !== null ? GB.formatSg(p.sg) : '–') +
               '</td><td><span class="tag ' + p.result + '">' + p.result + '</span></td><td class="n ' + cls(pl) + '">' + (p.result === 'pending' ? '–' : units(pl, true)) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           '<button type="button" class="btn btn-quiet btn-sm" data-week="' + esc(e.key) + '">Open as cards</button></div>';
@@ -658,7 +673,7 @@
   $('#opt-estimates').addEventListener('change', function (e) {
     var on = e.target.checked;
     state.settings.includeEstimates = on;
-    state.picks = GB.mergeShipped(state.picks, [], BACKFILL, mergeOpts(on)).picks;
+    state.picks = withResults(GB.mergeShipped(state.picks, [], BACKFILL, mergeOpts(on)).picks);
     ui.weekKey = null; save(); renderAll();
     report(on ? 'Unmatched X-card estimates are included.' : 'X-card estimates are hidden and left out of every total. Real book bets stay.');
   });

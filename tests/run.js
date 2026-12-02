@@ -714,6 +714,47 @@ test('Wrapped 2026 uses the real ledger only and ships as a page', () => {
   assert.ok(!y.some((p) => p.source === 'x-estimate'));
 });
 
+
+test('attachResults fills finish (T12, MC, WD) and SG when present', () => {
+  const evKey = '2026|rocket classic';
+  const results = { events: { [evKey]: { tournament: 'Rocket Classic', completed: true, players: {
+    'michael thorbjornsen': { finish: '1', pos: 1, score: '-18', toPar: -18, rounds: 4, status: 'FIN', sg: 2.1, sgOtt: 0.4, sgApp: 0.8, sgArg: 0.2, sgPut: 0.7 },
+    'cam davis': { finish: 'MC', pos: null, score: '-2', toPar: -2, rounds: 2, status: 'MC', sg: null },
+    'patrick rodgers': { finish: 'WD', pos: null, score: '', toPar: null, rounds: 0, status: 'DNS' }
+  } } } };
+  const picks = [
+    GB.makePick({ date: '2026-07-29', tournament: 'Rocket Classic', pick: 'Michael Thorbjornsen', result: 'win', units: 1, odds: 5200 }),
+    GB.makePick({ date: '2026-07-29', tournament: 'Rocket Classic', pick: 'Cam Davis', result: 'loss', units: 0.2 }),
+    GB.makePick({ date: '2026-07-29', tournament: 'Rocket Classic', pick: 'Patrick Rodgers', result: 'loss', units: 0.1 }),
+    GB.makePick({ date: '2026-07-29', tournament: 'Rocket Classic', pick: 'BET99 bet', result: 'loss', units: 1, source: 'bet99' })
+  ];
+  GB.attachResults(picks, results);
+  assert.strictEqual(picks[0].finish, '1');
+  assert.strictEqual(picks[0].sg, 2.1);
+  assert.strictEqual(GB.formatSg(picks[0].sg), '+2.1');
+  assert.ok(GB.formatSgLine(picks[0]).indexOf('OTT') !== -1);
+  assert.strictEqual(picks[1].finish, 'MC');
+  assert.strictEqual(picks[2].finish, 'WD');
+  assert.ok(!picks[3].finish, 'anonymous BET99 rows are not attached');
+});
+
+test('shipped results.js is ESPN finishes for ledger events, no SG yet', () => {
+  const vm = require('vm');
+  const fp = path.join(__dirname, '..', 'public', 'js', 'results.js');
+  assert.ok(fs.existsSync(fp), 'public/js/results.js should be generated');
+  const win = {};
+  vm.runInNewContext(fs.readFileSync(fp, 'utf8'), { window: win });
+  const R = win.GREENBOOK_RESULTS;
+  assert.ok(R && R.events && R.source === 'espn-site-api');
+  const n = Object.keys(R.events).length;
+  assert.ok(n > 200, 'enough events: ' + n);
+  const rocket = Object.keys(R.events).find((k) => /rocket classic/.test(k));
+  assert.ok(rocket, 'Rocket Classic is present');
+  const mt = R.events[rocket].players['michael thorbjornsen'];
+  assert.ok(mt && mt.finish, 'Thorbjornsen has a finish at Rocket');
+  assert.strictEqual(mt.sg, null);
+});
+
 /* ---------- weekly card caption ---------- */
 test('caption is short, has the 19+ line, no posting', () => {
   const picks = GB.importText(md).picks.filter((p) => p.tournament === 'Hero World Challenge');

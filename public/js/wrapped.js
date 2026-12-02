@@ -9,6 +9,7 @@
     window.GREENBOOK_SPORTS_INTERACTION || []
   );
   var merged = GB.mergeShipped([], bundle, backfill, { includeEstimates: false, real: real }).picks;
+  GB.attachResults(merged, window.GREENBOOK_RESULTS);
   var picks = merged.filter(function (p) { return String(p.date || '').slice(0, 4) === YEAR; });
 
   function settled(p) { return p.result === 'win' || p.result === 'loss' || p.result === 'push'; }
@@ -95,7 +96,7 @@
       return row(p.name + ' · ' + p.n + ' bets', fmt(p.profit, true) + 'u', p.name);
     }).join('') + '</div>' },
     { kicker: 'Biggest wins', html: '<p class="sub">The results that paid.</p><div class="list">' + (topWins.length ? topWins.map(function (p) {
-      var label = (GB.isAnonymousPick(p) ? 'BET99 bet' : p.pick) + ' · ' + p.tournament;
+      var label = (GB.isAnonymousPick(p) ? 'BET99 bet' : p.pick) + ' · ' + p.tournament + (p.finish ? ' · ' + p.finish : '');
       return row(label, fmt(profit(p), true) + 'u', GB.isAnonymousPick(p) ? '' : p.pick);
     }).join('') : '<p class="sub">No wins in the real 2026 ledger.</p>') + '</div>' },
     { kicker: 'Toughest names', html: '<p class="sub">Most units lost on one player.</p><div class="list">' + (biggestLosers.length ? biggestLosers.map(function (p) {

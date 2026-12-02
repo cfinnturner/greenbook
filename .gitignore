@@ -19,3 +19,7 @@ picks-log.md
 signup.png
 .DS_Store
 Thumbs.db
+
+# DEV-ONLY results builder + its ESPN cache (do not commit)
+tools/build-results.js
+tools/results-cache/
