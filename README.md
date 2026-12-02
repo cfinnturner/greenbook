@@ -102,9 +102,10 @@ on the X card are added. Bets already in the 2022–2026 sheet are not imported 
 - `public/js/bets-betonline.js` — 152 real golf bets transcribed from BetOnline history (May–December 2026),
   with player names, American odds and markets. 17 rows already in the 2026 sheet were left out so they
   are not counted twice. Screenshots overlapped and were deduped. Cancelled = void. Pending is excluded from P/L.
-- `public/js/bets-si.js` — Sports Interaction batch 1 (May–July 2026), transcribed from bet-history
+- `public/js/bets-si.js` — Sports Interaction batches 1–2 (May–November 2026), transcribed from bet-history
   screenshots. Amounts are CAD. Free bets are flagged and count 0 cash staked (a win pays payout minus
-  stake). 7 rows already in the 2026 sheet were left out. Later batches should be appended to this file.
+  stake). Cancelled non-runners are void. A 2-leg parlay is stored as one row. 9 rows already in the
+  2026 sheet were left out.
 
 Delete a data file and its script tag in `public/index.html` to remove that book. The app guards
 missing globals so a deleted file does not break the page.

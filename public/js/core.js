@@ -712,8 +712,13 @@
     var pa = na.split(' ').filter(Boolean), pb = nb.split(' ').filter(Boolean);
     if (!pa.length || !pb.length) return false;
     if (pa[pa.length - 1] !== pb[pb.length - 1]) return false;
-    var fa = pa[0], fb = pb[0];
+    var fa = firstNameCanon(pa[0]), fb = firstNameCanon(pb[0]);
     return fa === fb || fa.indexOf(fb) === 0 || fb.indexOf(fa) === 0;
+  }
+  // Dave is not a prefix of David (unlike Cam/Cameron), so map a few short names.
+  function firstNameCanon(n) {
+    var map = { dave: 'david', kris: 'kristoffer' };
+    return map[n] || n;
   }
 
   function isTruncatedPick(p) {

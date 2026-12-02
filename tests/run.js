@@ -510,9 +510,11 @@ test('mergeShipped: real bets always in; estimates replaced only when the pick m
   assert.ok(m.estimatesReplaced > 0 && m.estimatesReplaced === 145 - nEst);
   // WWT: real rows have truncated names, so the 7 estimates (including the Brown win) stay
   const wwtEst = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'x-estimate');
-  const wwtReal = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'betonline');
-  assert.strictEqual(wwtEst.length, 7);
-  assert.strictEqual(wwtReal.length, 2);
+  const wwtBol = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'betonline');
+  const wwtSi = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'sports-interaction');
+  assert.strictEqual(wwtEst.length, 4);
+  assert.strictEqual(wwtBol.length, 2);
+  assert.strictEqual(wwtSi.length, 3);
   assert.ok(wwtEst.some((p) => /Brown/.test(p.pick) && p.result === 'win'));
   // Memorial outrights Si Woo Kim and Tony Finau are replaced; BET99 $2 rows may remain as extras
   assert.ok(!m.picks.some((p) => p.source === 'x-estimate' && p.tournament === 'Memorial Tournament' && /Si Woo|Finau/.test(p.pick)));
@@ -548,20 +550,36 @@ test('tour map: every bundle + backfill + real-book event still gets a tour', ()
   evs.forEach((e) => assert.ok(GB.TOURS.includes(e.tour), e.tournament + ' -> ' + e.tour));
 });
 
-test('Sports Interaction batch 1: 32 kept, 7 sheet skips, Tom Kim Scottish win, free bets', () => {
+test('Sports Interaction batches 1-2: 64 kept, 9 sheet skips, wins, free bets, void, parlay', () => {
   const meta = W3.GREENBOOK_SPORTS_INTERACTION_META;
-  assert.strictEqual(SI.length, 32);
-  assert.strictEqual(meta.count, 32);
-  assert.strictEqual(meta.skippedSheet.length, 7);
+  assert.strictEqual(SI.length, 64);
+  assert.strictEqual(meta.count, 64);
+  assert.strictEqual(meta.skippedSheet.length, 9);
   assert.strictEqual(meta.unparsed.length, 1);
   assert.strictEqual(meta.unparsed[0].player, 'Jesper Svensson');
   assert.ok(SI.every((p) => p.source === 'sports-interaction' && p.book === 'Sports Interaction' && p.currency === 'CAD'));
-  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 32);
+  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 64);
   const kim = SI.find((p) => p.pick === 'Tom Kim' && p.result === 'win');
   assert.strictEqual(kim.tournament, 'Genesis Scottish Open');
   assert.strictEqual(kim.units, 1);
   assert.strictEqual(kim.pl, 66); // (1340 - 20) / 20
   assert.strictEqual(kim.decimalOdds, 67);
+  const penge = SI.find((p) => p.pick === 'Marco Penge' && p.result === 'win');
+  assert.strictEqual(penge.tournament, 'RSM Classic');
+  assert.strictEqual(penge.units, 1);
+  assert.strictEqual(penge.pl, 55); // (1120 - 20) / 20
+  assert.strictEqual(penge.odds, 5500);
+  const voidPenge = SI.find((p) => p.pick === 'Marco Penge' && p.result === 'void');
+  assert.strictEqual(voidPenge.tournament, 'Myrtle Beach Classic');
+  assert.strictEqual(voidPenge.units, 1.35); // CAD$27 / 20
+  assert.strictEqual(voidPenge.pl, 0);
+  const parlay = SI.find((p) => p.marketLabel === '2-leg parlay');
+  assert.strictEqual(parlay.pick, 'Yanhan Zhou / Zecheng Dou');
+  assert.strictEqual(parlay.tournament, 'Parlay');
+  assert.strictEqual(parlay.market, 'Other');
+  assert.strictEqual(parlay.units, 0.25);
+  assert.strictEqual(parlay.pl, -0.25);
+  assert.strictEqual(parlay.odds, 18850000);
   const frees = SI.filter((p) => p.freeBet);
   assert.strictEqual(frees.length, 2);
   assert.ok(frees.every((p) => p.units === 0 && p.pl === 0 && p.result === 'loss'));
@@ -569,16 +587,20 @@ test('Sports Interaction batch 1: 32 kept, 7 sheet skips, Tom Kim Scottish win, 
   assert.ok(frees.some((p) => p.pick === 'James Nicholas' && p.market === 'First-round leader'));
   // sheet skips are not in the shipped array
   assert.ok(!SI.some((p) => p.tournament === 'The CJ Cup Byron Nelson' && p.pick === 'Tom Kim'));
-  assert.ok(!SI.some((p) => p.pick === 'Davis Riley'));
+  assert.ok(!SI.some((p) => p.pick === 'Davis Riley' && p.tournament === 'Myrtle Beach Classic'));
+  assert.ok(!SI.some((p) => p.pick === 'Xander Schauffele'));
+  assert.ok(!SI.some((p) => /Neergaard|Neegaard/.test(p.pick) && p.tournament === 'Myrtle Beach Classic'));
+  // Bermuda Davis Riley is a new event, kept
+  assert.ok(SI.some((p) => p.pick === 'Davis Riley' && p.tournament === 'Butterfield Bermuda Championship'));
   // Zecheng Dou CAD$20 kept (sheet had 0.5u / $10 at the same odds)
-  assert.ok(SI.some((p) => p.pick === 'Zecheng Dou' && p.units === 1));
+  assert.ok(SI.some((p) => p.pick === 'Zecheng Dou' && p.units === 1 && p.tournament === 'The CJ Cup Byron Nelson'));
   const blob = JSON.stringify(SI);
   assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
 });
 
 test('mergeShipped includes Sports Interaction and replaces matching Schwab / Deere estimates', () => {
   const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
-  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 32);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 64);
   assert.strictEqual(m.picks.filter((p) => p.source === 'bet99').length, 102);
   assert.strictEqual(m.picks.filter((p) => p.source === 'betonline').length, 152);
   // Charles Schwab outrights on the X card are all replaced (SI + BetOnline)
@@ -586,9 +608,13 @@ test('mergeShipped includes Sports Interaction and replaces matching Schwab / De
   assert.strictEqual(schwabEst.length, 0);
   const deereEst = m.picks.filter((p) => p.tournament === 'John Deere Classic' && p.source === 'x-estimate');
   assert.strictEqual(deereEst.length, 0);
-  // WWT estimates still kept
+  // Batch 2 named SI rows replace Clanton, Dumont and Dou; the other 4 WWT estimates stay
+  // (including the Blades Brown win, plus Greyserman, Shipley, Tosti)
   const wwtEst = m.picks.filter((p) => p.tournament === 'World Wide Technology Championship' && p.source === 'x-estimate');
-  assert.strictEqual(wwtEst.length, 7);
+  assert.strictEqual(wwtEst.length, 4);
+  assert.ok(wwtEst.some((p) => /Brown/.test(p.pick) && p.result === 'win'));
+  assert.ok(!m.picks.some((p) => p.source === 'x-estimate' && p.tournament === 'RSM Classic' && /Koivun|Ford/.test(p.pick)));
+  assert.ok(m.picks.some((p) => p.source === 'sports-interaction' && p.pick === 'Marco Penge' && p.result === 'win'));
   // Hero still the current event
   const ev = GB.currentEvent(GB.events(m.picks, TOURS), W3.GREENBOOK_THIS_WEEK, '2026-12-01');
   assert.strictEqual(ev.event.tournament, 'Hero World Challenge');
