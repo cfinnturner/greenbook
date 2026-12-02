@@ -1,0 +1,21 @@
+# dependencies / tools
+node_modules/
+.netlify/
+
+# secrets
+.env
+.env.*
+
+# real bet files never go in the repo (made-up samples in samples/ are allowed)
+*.xlsx
+*.xls
+*.csv
+!samples/*.csv
+!samples/*.xlsx
+picks-log.md
+!samples/picks-log.md
+
+# misc
+signup.png
+.DS_Store
+Thumbs.db
