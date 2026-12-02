@@ -442,6 +442,8 @@
         inBlock = true; continue;
       }
       if (!inBlock || !a) continue;
+      // "EVENT:" label rows sometimes carry the previous event's subtotal in Units/Result; not a bet.
+      if (/^event\s*:?$/i.test(a)) continue;
       var units = num(r[3]);
       if (units === null || units <= 0) continue; // event name rows / notes, not a bet
       var odds = legacyOddsToAmerican(r[2], mode);
@@ -504,6 +506,12 @@
 
   function fmtUnits(u) { return round(Number(u) || 0, 2) + 'u'; }
 
+  // Fresh, independent copy of the bundled history (window.GREENBOOK_BUNDLED). Never hand out
+  // the bundle itself: edits to the copy must not touch it, so Reset always restores the original.
+  function bundledCopy(bundle) {
+    return Array.isArray(bundle) ? JSON.parse(JSON.stringify(bundle)) : [];
+  }
+
   return {
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
@@ -513,6 +521,7 @@
     mergePicks: mergePicks, parseCSV: parseCSV, exportCSV: exportCSV, parseMarkdownTable: parseMarkdownTable,
     picksFromTable: picksFromTable, picksFromLegacy: picksFromLegacy, looksLikeLegacy: looksLikeLegacy,
     detectLegacyOddsMode: detectLegacyOddsMode, legacyOddsToAmerican: legacyOddsToAmerican,
-    importText: importText, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num
+    importText: importText, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num,
+    bundledCopy: bundledCopy
   };
 });

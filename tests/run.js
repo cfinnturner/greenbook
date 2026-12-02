@@ -203,6 +203,54 @@ test('CSV re-import after xlsx ignores rounding-only P/L differences', () => {
   assert.strictEqual(m.picks[0].pl, -1.6875);
 });
 
+test('old layout: an "EVENT:" label row carrying a subtotal is not imported as a bet', () => {
+  const rows = [['EVENT:', 'First Event'], ['Player', 'Bet Type', 'Odds', 'Units', 'Result'],
+    ['A', 'Outright', '(+2000)', 1, -1], ['B', 'Outright', '(+3000)', 1, -1],
+    ['EVENT:', 'Second Event', '', 2, -2], ['Player', 'Bet Type', 'Odds', 'Units', 'Result'], ['C', 'Outright', '(+4000)', 1, -1]];
+  const r = GB.picksFromLegacy(rows, { year: '2022' });
+  assert.deepStrictEqual(r.picks.map((p) => p.pick), ['A', 'B', 'C']);
+  assert.strictEqual(r.picks[2].tournament, 'Second Event');
+  near(GB.summarize(r.picks).profit, -3, 'subtotal not double counted');
+});
+
+/* ---------- bundled 2022-2026 history ---------- */
+const BUNDLED_COUNT = 1949;
+const loadBundle = () => {
+  const vm = require('vm');
+  const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'bundled-picks.js'), 'utf8'), { window: win });
+  return win;
+};
+test('bundled-picks.js parses and holds the full history', () => {
+  const win = loadBundle();
+  assert.ok(Array.isArray(win.GREENBOOK_BUNDLED));
+  assert.strictEqual(win.GREENBOOK_BUNDLED.length, BUNDLED_COUNT);
+  assert.strictEqual(win.GREENBOOK_BUNDLED_META.count, BUNDLED_COUNT);
+  const years = new Set(win.GREENBOOK_BUNDLED.map((p) => p.date.slice(0, 4)));
+  assert.deepStrictEqual([...years].sort(), ['2022', '2023', '2024', '2025', '2026']);
+  assert.strictEqual(new Set(win.GREENBOOK_BUNDLED.map((p) => p.id)).size, BUNDLED_COUNT, 'ids unique');
+});
+test('bundled summary is finite and sane', () => {
+  const s = GB.summarize(loadBundle().GREENBOOK_BUNDLED);
+  for (const k of ['staked', 'profit', 'wins', 'losses', 'pushes', 'pending', 'roi']) {
+    assert.ok(typeof s[k] === 'number' && Number.isFinite(s[k]), k + ' is a finite number');
+  }
+  assert.ok(s.staked > 0);
+  assert.ok(s.roi > -1 && s.roi < 5, 'ROI is a reasonable percentage: ' + s.roi);
+  assert.strictEqual(s.wins + s.losses + s.pushes + s.pending + s.voids, BUNDLED_COUNT);
+});
+test('reset helper returns an independent copy of the bundle', () => {
+  const bundle = loadBundle().GREENBOOK_BUNDLED;
+  const before = JSON.stringify(bundle);
+  const copy = GB.bundledCopy(bundle);
+  assert.strictEqual(copy.length, bundle.length);
+  assert.notStrictEqual(copy, bundle);
+  copy[0].pick = 'CHANGED'; copy[0].result = 'void'; copy.pop(); copy.push(GB.makePick({ tournament: 't', pick: 'x', odds: 100 }));
+  assert.strictEqual(JSON.stringify(bundle), before, 'bundle untouched');
+  assert.strictEqual(GB.bundledCopy(bundle).length, BUNDLED_COUNT);
+  assert.deepStrictEqual(GB.bundledCopy(undefined), []);
+});
+
 /* ---------- weekly card caption ---------- */
 test('caption is short, has the 19+ line, no posting', () => {
   const picks = GB.importText(md).picks.filter((p) => p.tournament === 'Hero World Challenge');
