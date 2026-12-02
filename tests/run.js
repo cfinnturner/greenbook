@@ -251,6 +251,167 @@ test('reset helper returns an independent copy of the bundle', () => {
   assert.deepStrictEqual(GB.bundledCopy(undefined), []);
 });
 
+/* ---------- round 3: shipped data, tours, headshots, current event ---------- */
+const loadShipped = () => {
+  const vm = require('vm');
+  const win = {};
+  for (const f of ['bundled-picks', 'backfill-x', 'tour-map', 'player-ids', 'current-event']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f + '.js'), 'utf8'), { window: win });
+  }
+  return win;
+};
+const W3 = loadShipped();
+const BUNDLE = W3.GREENBOOK_BUNDLED, BACKFILL = W3.GREENBOOK_BACKFILL, TOURS = W3.GREENBOOK_TOURS, PLAYERS = W3.GREENBOOK_PLAYERS;
+
+test('tour map: sample event names land on the right tour', () => {
+  const cases = {
+    'LIV Golf Andalucia': 'LIV', 'LIV MIAMI': 'LIV',
+    'Hero Dubai': 'DP World Tour', 'BMW PGA Championship': 'DP World Tour', 'Alfred Dunhill Links Championship': 'DP World Tour',
+    'Husqvarna British Masters': 'DP World Tour', 'Nedbank Golf Challenge': 'DP World Tour',
+    'The Masters': 'PGA Tour', 'Masters': 'PGA Tour', 'PGA Championship': 'PGA Tour', 'US Open': 'PGA Tour', 'The Open Championship': 'PGA Tour',
+    'The Scottish Open': 'PGA Tour', 'BMW Championship': 'PGA Tour', 'RSM Classic': 'PGA Tour', 'VidantaWorld Mexico Open': 'PGA Tour',
+    "Women's PGA Championship": 'Other', 'Ryder Cup': 'Other', 'International Series Macau': 'Other', 'Some Made-Up Classic': 'Other'
+  };
+  for (const [name, tour] of Object.entries(cases)) assert.strictEqual(GB.tourOf(name, TOURS), tour, name);
+  assert.strictEqual(GB.tourOf('anything', undefined), 'Other');
+  assert.strictEqual(GB.pickTour({ tournament: 'Some Made-Up Classic', tour: 'DP World Tour' }, TOURS), 'DP World Tour', 'own tour field wins');
+});
+test('tour map: every bundle + backfill event gets a tour (counts printed)', () => {
+  const evs = GB.events(BUNDLE.concat(BACKFILL), TOURS);
+  const counts = {};
+  for (const e of evs) {
+    assert.ok(GB.TOURS.includes(e.tour), e.tournament + ' -> ' + e.tour);
+    counts[e.tour] = counts[e.tour] || { events: 0, picks: 0 };
+    counts[e.tour].events++; counts[e.tour].picks += e.picks.length;
+  }
+  console.log('       tours:', GB.TOURS.map((t) => `${t} ${counts[t] ? counts[t].events : 0} events / ${counts[t] ? counts[t].picks : 0} picks`).join('; '));
+  assert.ok(counts.LIV && counts['DP World Tour'] && counts['PGA Tour'] && counts.Other);
+});
+
+test('2023 decimal prices on an American sheet are converted; sheet totals unchanged', () => {
+  assert.strictEqual(GB.legacyOddsToAmerican(101, 'american-auto'), 10000);
+  assert.strictEqual(GB.legacyOddsToAmerican('579.5', 'american-auto'), 57850);
+  assert.strictEqual(GB.legacyOddsToAmerican('+101', 'american-auto'), 101, 'explicit + stays American');
+  assert.strictEqual(GB.legacyOddsToAmerican(2500, 'american-auto'), 2500, 'whole number >= 1000 stays American');
+  assert.strictEqual(GB.legacyOddsToAmerican(126, 'american'), 126, 'forced American keeps 126');
+  const meta = W3.GREENBOOK_BUNDLED_META;
+  assert.strictEqual(meta.corrections.length, 9);
+  const byId = new Map(BUNDLE.map((p) => [p.id, p]));
+  for (const c of meta.corrections) {
+    assert.ok(c.id.startsWith('b2023-'), c.id);
+    assert.strictEqual(byId.get(c.id).odds, c.odds[1], c.id);
+    assert.strictEqual(c.odds[1], GB.decimalToAmerican(c.odds[0]), c.id + ' = (x-1)*100');
+  }
+  const s = GB.summarize(BUNDLE);
+  assert.strictEqual(BUNDLE.length, 1949);
+  near(s.profit, 263.91, 'sheet profit', 0.005);
+  near(s.staked, 1570.98, 'sheet staked', 0.005);
+  assert.deepStrictEqual([s.wins, s.losses, s.pushes], [106, 1826, 15]);
+});
+test('pick-name fixes: bundler table equals the app table; no profanity in the bundle', () => {
+  const fixes = JSON.parse(fs.readFileSync(path.join(__dirname, 'bundle-fixes.json'), 'utf8')).pickFixes;
+  assert.deepStrictEqual(fixes, GB.PICK_FIXES);
+  const bad = new RegExp(['f', 'u', 'c', 'k'].join(''), 'i');
+  assert.ok(!BUNDLE.some((p) => bad.test(p.pick) || bad.test(p.notes)), 'bundle clean');
+  assert.ok(!BACKFILL.some((p) => bad.test(p.pick)), 'backfill clean');
+  const vegas = BUNDLE.filter((p) => p.date.startsWith('2024') && p.tournament === '3M Open' && /vegas/i.test(p.pick));
+  assert.ok(vegas.length >= 1 && vegas.every((p) => p.pick === 'Jhonny Vegas'));
+  assert.strictEqual(GB.fixPickName('Jhonny "X" Vegas', '2024', '3M Open', fixes), 'Jhonny Vegas');
+});
+
+test('backfill: 145 estimated rows, unique ids, no bundle duplicates, 3 wins, P/L consistent', () => {
+  assert.strictEqual(BACKFILL.length, 145);
+  assert.strictEqual(new Set(BACKFILL.map((p) => p.id)).size, 145);
+  const bundleIds = new Set(BUNDLE.map((p) => p.id)), bundleKeys = new Set(BUNDLE.map((p) => p.importKey));
+  for (const p of BACKFILL) {
+    assert.strictEqual(p.source, 'x-estimate');
+    assert.ok(!bundleIds.has(p.id) && !bundleKeys.has(p.importKey), p.id);
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.tour, p.id);
+    const want = p.result === 'win' ? p.units * p.odds / 100 : -p.units;
+    near(p.pl, want, p.id + ' pl', 0.01);
+  }
+  const wins = BACKFILL.filter((p) => p.result === 'win').map((p) => p.tournament + ' / ' + p.pick).sort();
+  assert.strictEqual(wins.length, 3);
+  assert.ok(wins.some((w) => /Rocket Classic/.test(w) && /Thorbjornsen/.test(w)), wins.join());
+  assert.ok(wins.some((w) => /^BMW Championship/.test(w) && /Clark/.test(w)), wins.join());
+  assert.ok(wins.some((w) => /World Wide Technology/.test(w) && /Brown/.test(w)), wins.join());
+});
+
+test('headshots: player ids, splitting, last-name fallback, initials, URL', () => {
+  assert.deepStrictEqual(GB.playerIds('Scottie Scheffler', PLAYERS), ['46046']);
+  assert.strictEqual(GB.playerIds('Cameron Smith/Scottie Scheffler', PLAYERS).length, 2);
+  assert.strictEqual(GB.playerIds('Cameron Smith + Scottie Scheffler', PLAYERS).length, 2);
+  assert.deepStrictEqual(GB.playerIds('Scottie Scheffler (dead heat)', PLAYERS), ['46046']);
+  assert.deepStrictEqual(GB.playerIds('Scheffler', PLAYERS), ['46046']);
+  assert.deepStrictEqual(GB.playerIds('Nobody Atall', PLAYERS), []);
+  assert.deepStrictEqual(GB.playerIds('Scottie Scheffler', null), []);
+  assert.deepStrictEqual(GB.pickParts('A and B & C'), ['A', 'B', 'C']);
+  assert.strictEqual(GB.initials('Scottie Scheffler'), 'SS');
+  assert.strictEqual(GB.initials('Ludvig Åberg'), 'LA');
+  assert.strictEqual(GB.initials('Scheffler'), 'SC');
+  assert.strictEqual(GB.initials(''), '?');
+  assert.strictEqual(GB.nameHue('Tony Finau'), GB.nameHue('Tony Finau'));
+  assert.strictEqual(GB.headshotUrl('46046', 320),
+    'https://pga-tour-res.cloudinary.com/image/upload/c_thumb,g_face,w_320,h_320,z_0.7,f_auto,q_auto/headshots_46046.png');
+  assert.strictEqual(GB.headshotUrl('x"><script>', 160), '');
+  assert.strictEqual(GB.normName('Nicolai Højgaard Jr.'), 'nicolai hojgaard');
+});
+
+test('current event: RSM Classic with estimates; CJ Cup Byron Nelson without', () => {
+  const tw = W3.GREENBOOK_THIS_WEEK;
+  assert.strictEqual(tw.name, 'Hero World Challenge');
+  const withEst = GB.currentEvent(GB.events(BUNDLE.concat(BACKFILL), TOURS), tw, '2026-12-01');
+  assert.strictEqual(withEst.event.tournament, 'RSM Classic');
+  assert.strictEqual(withEst.event.date, '2026-11-23');
+  assert.strictEqual(withEst.thisWeekHasPicks, false);
+  const noEst = GB.currentEvent(GB.events(BUNDLE, TOURS), tw, '2026-12-01');
+  assert.strictEqual(noEst.event.tournament, 'The CJ Cup Byron Nelson');
+  // picks for this week's event make it the home event
+  const mine = GB.makePick({ date: '2026-12-02', tournament: 'Hero World Challenge', pick: 'Scottie Scheffler', odds: 300 });
+  const hw = GB.currentEvent(GB.events(BUNDLE.concat(BACKFILL, [mine]), TOURS), tw, '2026-12-01');
+  assert.ok(hw.thisWeekHasPicks && hw.event.tournament === 'Hero World Challenge');
+  // an event whose week contains today wins over the latest one
+  const live = GB.currentEvent(GB.events(BUNDLE.concat(BACKFILL), TOURS), null, '2026-11-10');
+  assert.strictEqual(live.event.tournament, 'World Wide Technology Championship');
+});
+
+test('merge on load: keeps saved edits, adds new bundle ids, applies odds fixes, refreshes estimates', () => {
+  const meta = W3.GREENBOOK_BUNDLED_META;
+  const saved = GB.bundledCopy(BUNDLE).slice(0, 1500);
+  saved[0].pick = 'EDITED';
+  const fix = meta.corrections[0];
+  const old = saved.find((p) => p.id === fix.id); old.odds = fix.odds[0];
+  saved.push(GB.makePick({ tournament: 'Mine', pick: 'Me', odds: 500 }));
+  saved.push(Object.assign({}, BACKFILL[0], { pick: 'stale estimate' }));
+  const m = GB.mergeShipped(saved, BUNDLE, BACKFILL, { corrections: meta.corrections, includeEstimates: true });
+  assert.strictEqual(m.picks.length, 1949 + 1 + 145);
+  assert.strictEqual(m.added, 449);
+  assert.strictEqual(m.corrected, 1);
+  assert.strictEqual(m.picks.find((p) => p.id === saved[0].id).pick, 'EDITED');
+  assert.strictEqual(m.picks.find((p) => p.id === fix.id).odds, fix.odds[1]);
+  assert.strictEqual(m.picks.find((p) => p.id === BACKFILL[0].id).pick, BACKFILL[0].pick, 'estimate refreshed');
+  const off = GB.mergeShipped(m.picks, BUNDLE, BACKFILL, { includeEstimates: false });
+  assert.strictEqual(off.picks.length, 1950);
+  assert.ok(!off.picks.some((p) => p.source === 'x-estimate'));
+  const none = GB.mergeShipped(m.picks, BUNDLE, undefined, {});
+  assert.strictEqual(none.picks.length, 1950, 'works with backfill-x.js deleted');
+});
+
+test('stats helpers: odds bands, season summary, player table', () => {
+  assert.strictEqual(GB.oddsBand(900), '< +1000');
+  assert.strictEqual(GB.oddsBand(3000), '+1000 to +3000');
+  assert.strictEqual(GB.oddsBand(7500), '+3000 to +7500');
+  assert.strictEqual(GB.oddsBand(15000), '+7500 to +15000');
+  assert.strictEqual(GB.oddsBand(20000), '> +15000');
+  assert.strictEqual(GB.oddsBand(null), 'No odds');
+  const s = GB.seasonSummary(BUNDLE);
+  assert.ok(s.events > 200 && s.best && s.best.profit > 0 && s.winRate > 0 && s.winRate < 1);
+  const rows = GB.playerTable(BUNDLE, 3);
+  assert.ok(rows.length > 20 && rows.every((r) => r.summary.settled >= 3));
+  const total = GB.groupSummary(BUNDLE, (p) => GB.oddsBand(p.odds), GB.ODDS_BANDS).reduce((t, r) => t + r.summary.count, 0);
+  assert.strictEqual(total, 1949);
+});
+
 /* ---------- weekly card caption ---------- */
 test('caption is short, has the 19+ line, no posting', () => {
   const picks = GB.importText(md).picks.filter((p) => p.tournament === 'Hero World Challenge');

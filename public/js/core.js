@@ -114,7 +114,8 @@
   }
 
   // Events: grouped by year + tournament, newest first.
-  function events(picks) {
+  // rules (optional) = window.GREENBOOK_TOURS: sets e.tour. e.estimates = number of x-estimate picks.
+  function events(picks, rules) {
     var map = {};
     picks.forEach(function (p) {
       var key = (p.date || '').slice(0, 4) + '|' + norm(p.tournament);
@@ -125,7 +126,10 @@
       if ((p.order || 0) < e.order) e.order = p.order || 0;
     });
     return Object.keys(map).map(function (k) {
-      var e = map[k]; e.summary = summarize(e.picks); return e;
+      var e = map[k]; e.summary = summarize(e.picks);
+      e.tour = pickTour(e.picks[0], rules);
+      e.estimates = e.picks.filter(function (p) { return p.source === 'x-estimate'; }).length;
+      return e;
     }).sort(function (a, b) {
       if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? 1 : -1;
       return a.order - b.order;
@@ -191,7 +195,10 @@
       notes: String(f.notes || '').trim(),
       pl: typeof f.pl === 'number' ? f.pl : undefined,
       order: f.order || 0,
-      importKey: f.importKey || ''
+      importKey: f.importKey || '',
+      tour: f.tour || undefined,
+      source: f.source || undefined,
+      finish: f.finish === undefined || f.finish === null ? undefined : f.finish
     };
   }
 
@@ -536,7 +543,183 @@
     return Array.isArray(bundle) ? JSON.parse(JSON.stringify(bundle)) : [];
   }
 
+  /* ---------- players / headshots ---------- */
+
+  // Same normalisation as tools/build-player-map.js (keys of window.GREENBOOK_PLAYERS).
+  var FOLD = { 'ø': 'o', 'Ø': 'o', 'æ': 'ae', 'Æ': 'ae', 'å': 'a', 'Å': 'a', 'ß': 'ss', 'ð': 'd', 'þ': 'th', 'ł': 'l', 'đ': 'd' };
+  function normName(s) {
+    return String(s || '').replace(/[øØæÆåÅßðþłđ]/g, function (c) { return FOLD[c]; })
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\b(jr|sr|ii|iii|lll)\b/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  // Player names inside one pick: "A / B", "A + B", "A & B", "A and B"; text in brackets ignored.
+  function pickParts(pick) {
+    return String(pick || '').replace(/\(.*?\)/g, ' ').replace(/\([^)]*$/, ' ')
+      .split(/\s*(?:\+|\/|&|\band\b)\s*/i).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  // PGA Tour ids for the players in a pick (in order, no duplicates). map = window.GREENBOOK_PLAYERS.
+  function playerIds(pick, map) {
+    map = map || (typeof self !== 'undefined' && self.GREENBOOK_PLAYERS) || null;
+    if (!map) return [];
+    var players = map.players || {}, last = map.lastNames || {}, out = [];
+    pickParts(pick).forEach(function (part) {
+      var k = normName(part), hit = players[k] && players[k].id;
+      if (!hit && k && k.indexOf(' ') < 0) hit = last[k];
+      if (hit && out.indexOf(String(hit)) < 0) out.push(String(hit));
+    });
+    return out;
+  }
+
+  function initials(name) {
+    var parts = normName(pickParts(name)[0] || name).split(' ').filter(Boolean);
+    if (!parts.length) return '?';
+    var s = parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[parts.length - 1][0];
+    return s.toUpperCase();
+  }
+
+  // Deterministic palette slot for an initials tile.
+  function nameHue(name, n) {
+    var h = 0, s = normName(name);
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return h % (n || 6);
+  }
+
+  function headshotUrl(id, size) {
+    if (!/^\d+$/.test(String(id || ''))) return '';
+    var z = Math.round(Number(size) || 160);
+    return 'https://pga-tour-res.cloudinary.com/image/upload/c_thumb,g_face,w_' + z + ',h_' + z +
+      ',z_0.7,f_auto,q_auto/headshots_' + id + '.png';
+  }
+
+  /* ---------- tours ---------- */
+
+  var TOURS = ['PGA Tour', 'DP World Tour', 'LIV', 'Other'];
+
+  // rules = window.GREENBOOK_TOURS ([{tour, match:[substring | '/regex/']}], .byEvent = {name: tour})
+  function tourOf(eventName, rules) {
+    var name = norm(eventName).replace(/[’`]/g, "'");
+    if (!rules) return 'Other';
+    var by = rules.byEvent || {};
+    for (var k in by) if (Object.prototype.hasOwnProperty.call(by, k) && norm(k) === name) return by[k];
+    for (var i = 0; i < rules.length; i++) {
+      var r = rules[i], m = r.match || [];
+      for (var j = 0; j < m.length; j++) {
+        var pat = String(m[j]), rx = pat.match(/^\/(.*)\/([a-z]*)$/);
+        if (rx ? new RegExp(rx[1], rx[2].indexOf('i') < 0 ? rx[2] + 'i' : rx[2]).test(name) : name.indexOf(norm(pat)) >= 0) {
+          return TOURS.indexOf(r.tour) >= 0 ? r.tour : 'Other';
+        }
+      }
+    }
+    return 'Other';
+  }
+
+  // A pick's tour: its own `tour` field (X-card backfill) wins, else the event-name map.
+  function pickTour(p, rules) {
+    if (p && p.tour && TOURS.indexOf(p.tour) >= 0) return p.tour;
+    return tourOf(p && p.tournament, rules);
+  }
+
+  /* ---------- current event ---------- */
+
+  // events: GB.events(...) output (already date desc, order asc). thisWeek: {name,start,end} or null.
+  // Returns { event, thisWeek, thisWeekHasPicks }.
+  function currentEvent(evs, thisWeek, today) {
+    today = today || new Date().toISOString().slice(0, 10);
+    var tw = thisWeek && thisWeek.name ? thisWeek : null;
+    if (tw) {
+      var twYear = String(tw.start || today).slice(0, 4);
+      var hit = evs.filter(function (e) { return norm(e.tournament) === norm(tw.name) && String(e.date || '').slice(0, 4) === twYear; })[0];
+      if (hit) return { event: hit, thisWeek: tw, thisWeekHasPicks: true };
+    }
+    // an event whose window (date .. date+6 days) contains today
+    var live = evs.filter(function (e) {
+      if (!e.date || /-01-01$/.test(e.date)) return false;
+      var end = new Date(e.date + 'T12:00:00Z'); end.setUTCDate(end.getUTCDate() + 6);
+      return e.date <= today && today <= end.toISOString().slice(0, 10);
+    })[0];
+    return { event: live || evs[0] || null, thisWeek: tw, thisWeekHasPicks: false };
+  }
+
+  /* ---------- stats ---------- */
+
+  function groupSummary(picks, keyFn, order) {
+    var g = {};
+    picks.forEach(function (p) { var k = keyFn(p); (g[k] = g[k] || []).push(p); });
+    var keys = Object.keys(g);
+    if (order) keys.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+    return keys.map(function (k) { return { key: k, summary: summarize(g[k]) }; });
+  }
+
+  var ODDS_BANDS = ['< +1000', '+1000 to +3000', '+3000 to +7500', '+7500 to +15000', '> +15000', 'No odds'];
+  function oddsBand(a) {
+    if (a === null || a === undefined || !isFinite(a)) return 'No odds';
+    if (a < 1000) return ODDS_BANDS[0];
+    if (a <= 3000) return ODDS_BANDS[1];
+    if (a <= 7500) return ODDS_BANDS[2];
+    if (a <= 15000) return ODDS_BANDS[3];
+    return ODDS_BANDS[4];
+  }
+
+  // Players by profit (settled bets, at least minBets). Multi-player picks count as their own name.
+  function playerTable(picks, minBets) {
+    var g = {};
+    picks.forEach(function (p) {
+      var k = normName(p.pick); if (!k) return;
+      (g[k] = g[k] || { name: p.pick, picks: [] }).picks.push(p);
+    });
+    return Object.keys(g).map(function (k) { return { key: g[k].name, summary: summarize(g[k].picks) }; })
+      .filter(function (r) { return r.summary.settled >= (minBets || 3); });
+  }
+
+  // Season header numbers for a set of picks.
+  function seasonSummary(picks) {
+    var s = summarize(picks), evs = events(picks), best = null;
+    evs.forEach(function (e) { if (e.summary.settled && (!best || e.summary.profit > best.summary.profit)) best = e; });
+    s.events = evs.length;
+    s.best = best ? { tournament: best.tournament, date: best.date, profit: best.summary.profit } : null;
+    s.winRate = s.settled ? s.wins / s.settled : null;
+    return s;
+  }
+
+  /* ---------- merging the shipped data into a saved book ---------- */
+
+  // saved: picks in localStorage. bundle/backfill: shipped arrays. Adds bundled picks with new ids,
+  // applies odds corrections to untouched saved copies, and adds/refreshes x-estimate picks
+  // (removes them all when includeEstimates is false). Never overwrites a saved edit of a sheet pick.
+  function mergeShipped(saved, bundle, backfill, opts) {
+    opts = opts || {};
+    var out = [], ids = {}, added = 0, corrected = 0, estimates = 0;
+    var corr = {};
+    (opts.corrections || []).forEach(function (c) { corr[c.id] = c.odds; });
+    var backById = {};
+    (backfill || []).forEach(function (p) { backById[p.id] = p; });
+    (saved || []).forEach(function (p) {
+      if (p.source === 'x-estimate') return; // re-added fresh below
+      var c = corr[p.id];
+      if (c && p.odds === c[0]) { p.odds = c[1]; corrected++; }
+      ids[p.id] = 1; out.push(p);
+    });
+    (bundle || []).forEach(function (p) {
+      if (ids[p.id]) return;
+      ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); added++;
+    });
+    if (opts.includeEstimates !== false) {
+      (backfill || []).forEach(function (p) {
+        if (ids[p.id]) return;
+        ids[p.id] = 1; out.push(JSON.parse(JSON.stringify(p))); estimates++;
+      });
+    }
+    return { picks: out, added: added, corrected: corrected, estimates: estimates };
+  }
+
   return {
+    TOURS: TOURS, ODDS_BANDS: ODDS_BANDS, PICK_FIXES: PICK_FIXES,
+    normName: normName, pickParts: pickParts, playerIds: playerIds, initials: initials, nameHue: nameHue,
+    headshotUrl: headshotUrl, tourOf: tourOf, pickTour: pickTour, currentEvent: currentEvent,
+    groupSummary: groupSummary, oddsBand: oddsBand, playerTable: playerTable, seasonSummary: seasonSummary,
+    mergeShipped: mergeShipped, fixPickName: fixPickName,
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
     decimalToAmerican: decimalToAmerican, formatAmerican: formatAmerican, formatOdds: formatOdds,
