@@ -19,7 +19,8 @@ async function getDir(t) {
 }
 (async () => {
   global.window = {}; picksFiles.split(',').forEach(f => require(path.resolve(f)));
-  const picks = [].concat(global.window.GREENBOOK_BUNDLED || [], global.window.GREENBOOK_BACKFILL || []);
+  const picks = [].concat(global.window.GREENBOOK_BUNDLED || [], global.window.GREENBOOK_BACKFILL || [],
+    global.window.GREENBOOK_BET99 || [], global.window.GREENBOOK_BETONLINE || [], global.window.GREENBOOK_SPORTS_INTERACTION || []);
   const dir = new Map();
   for (const t of ['R', 'S', 'H', 'Y']) {
     for (const p of (await getDir(t)).players) {

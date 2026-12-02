@@ -21,7 +21,7 @@
   var B99_TITLE = 'Real BET99 stake, payout and result. Player name was not in the transaction export.';
   var BOL_TITLE = 'Real BetOnline stake, odds and result, transcribed from bet history.';
   var SI_TITLE = 'Real Sports Interaction stake, odds and result, transcribed from bet history.';
-  var TOUR_TABS = ['All'].concat(GB.TOURS);
+  var TOUR_TABS = ['All'].concat(GB.TOURS.filter(function (t) { return t !== 'LIV'; })); // LIV data stays; the tab is hidden
   var SHIPPED = (BMETA.generated || '') + ':' + BUNDLE.length + '|' + (XMETA.generated || '') + ':' + BACKFILL.length
     + '|b99:' + (B99META.generated || '') + ':' + BET99.length
     + '|bol:' + (BOLMETA.generated || '') + ':' + BETONLINE.length
@@ -144,9 +144,10 @@
   function b99Pill() { return '<span class="b99" title="' + esc(B99_TITLE) + '">BET99</span>'; }
   function bolPill() { return '<span class="bol" title="' + esc(BOL_TITLE) + '">BetOnline</span>'; }
   function siPill() { return '<span class="si" title="' + esc(SI_TITLE) + '">SI</span>'; }
+  function inferredPill() { return '<span class="inferred" title="Player name inferred from a matching X-card pick (not on the BET99 export)">inferred</span>'; }
   function sourcePills(p) {
     if (!p) return '';
-    if (p.source === 'bet99') return ' ' + b99Pill();
+    if (p.source === 'bet99') return ' ' + b99Pill() + (p.inferred || p.resolvedHow ? ' ' + inferredPill() : '');
     if (p.source === 'betonline') return ' ' + bolPill();
     if (p.source === 'sports-interaction') return ' ' + siPill() + (p.freeBet ? ' <span class="est" title="Free bet: stake did not cost cash">free</span>' : '');
     if (p.source === 'x-estimate') return ' ' + estPill();
@@ -429,6 +430,17 @@
     var players = GB.playerTable(picks, 3);
     statTable('t-top', 'Player', players.filter(function (r) { return r.summary.profit > 0; }).sort(function (a, b) { return b.summary.profit - a.summary.profit; }).slice(0, 15));
     statTable('t-bottom', 'Player', players.filter(function (r) { return r.summary.profit < 0; }).sort(function (a, b) { return a.summary.profit - b.summary.profit; }).slice(0, 15));
+    var nExact = picks.filter(function (x) { return x.resolvedHow === 'exact'; }).length;
+    var nInf = picks.filter(function (x) { return x.resolvedHow === 'inferred'; }).length;
+    var nUnknown = picks.filter(function (x) { return GB.isAnonymousPick(x); }).length;
+    var note = $('#stats-players-note');
+    if (note) {
+      var bits = [];
+      if (nExact || nInf) bits.push((nExact + nInf) + ' BET99 bet' + ((nExact + nInf) === 1 ? ' was' : 's were') + ' given an inferred player name from an unambiguous X-card match (' + nExact + ' exact, ' + nInf + ' close).');
+      if (nUnknown) bits.push(nUnknown + ' BET99 bet' + (nUnknown === 1 ? '' : 's') + ' still have no player name and are left out of this table so they do not show up as a fake player.');
+      note.hidden = !bits.length;
+      note.textContent = bits.join(' ');
+    }
   }
 
   /* ---------- weekly card ---------- */

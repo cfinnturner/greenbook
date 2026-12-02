@@ -621,6 +621,99 @@ test('mergeShipped includes Sports Interaction and replaces matching Schwab / De
   assert.ok(ev.thisWeekHasPicks);
 });
 
+
+test('isAnonymousPick: BET99 bet stays anonymous after digit-stripping normName', () => {
+  assert.strictEqual(GB.normName('BET99 bet'), 'bet bet');
+  assert.ok(GB.isAnonymousPick({ pick: 'BET99 bet' }));
+  assert.ok(GB.isAnonymousPick({ pick: 'bet99 bet' }));
+  assert.ok(GB.isAnonymousPick({ pick: 'BetOnline bet' }));
+  assert.ok(!GB.isAnonymousPick({ pick: 'Sam Burns' }));
+  assert.ok(!GB.isAnonymousPick({ pick: 'Michael Thorbjornsen' }));
+});
+
+test('inferAnonymousPlayers: unique exact/inferred only; ties stay unknown', () => {
+  const ev = 'Inference Test Open';
+  const ests = [
+    GB.makePick({ id: 'e1', tournament: ev, pick: 'Alice Able', market: 'Outright', units: 1, odds: 5000, result: 'loss', source: 'x-estimate' }),
+    GB.makePick({ id: 'e2', tournament: ev, pick: 'Bob Best', market: 'Outright', units: 2, odds: 2000, result: 'win', source: 'x-estimate' }),
+    GB.makePick({ id: 'e3', tournament: ev, pick: 'Cara Close', market: 'Outright', units: 0.5, odds: 10000, result: 'loss', source: 'x-estimate' }),
+    GB.makePick({ id: 'e4', tournament: ev, pick: 'Dana Dual', market: 'Outright', units: 0.8, odds: 8000, result: 'loss', source: 'x-estimate' }),
+    GB.makePick({ id: 'e5', tournament: ev, pick: 'Evan Equal', market: 'Outright', units: 0.8, odds: 8000, result: 'loss', source: 'x-estimate' })
+  ];
+  const reals = [
+    GB.makePick({ id: 'r1', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 1, result: 'loss', source: 'bet99' }),
+    GB.makePick({ id: 'r2', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 2.5, odds: 2000, result: 'win', source: 'bet99' }),
+    GB.makePick({ id: 'r3', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 0.42, result: 'loss', source: 'bet99' }),
+    GB.makePick({ id: 'r4', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 0.8, result: 'loss', source: 'bet99' }),
+    GB.makePick({ id: 'r5', tournament: ev, pick: 'Named Guy', market: 'Outright', units: 1, result: 'loss', source: 'betonline' })
+  ];
+  const map = GB.inferAnonymousPlayers(ests, reals, {});
+  assert.strictEqual(map.r1.pick, 'Alice Able');
+  assert.strictEqual(map.r1.quality, 'exact');
+  assert.strictEqual(map.r2.pick, 'Bob Best');
+  assert.strictEqual(map.r2.quality, 'exact');
+  assert.strictEqual(map.r3.pick, 'Cara Close');
+  assert.strictEqual(map.r3.quality, 'inferred');
+  assert.ok(!map.r4, 'two equal unit candidates stay unknown');
+  assert.ok(!map.r5, 'named rows are not inferred');
+  const split = GB.inferAnonymousPlayers(
+    [GB.makePick({ id: 'e6', tournament: ev, pick: 'Fay Fair', market: 'Outright', units: 1, result: 'loss', source: 'x-estimate' })],
+    [
+      GB.makePick({ id: 'a1', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 1, result: 'loss', source: 'bet99' }),
+      GB.makePick({ id: 'a2', tournament: ev, pick: 'BET99 bet', market: 'Other', units: 1, result: 'loss', source: 'bet99' })
+    ],
+    {}
+  );
+  assert.ok(!split.a1 && !split.a2, 'one estimate claimed by two rows is not assigned');
+});
+
+test('player table: resolved BET99 names count as that player; unresolved BET99 left out', () => {
+  const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
+  const b99 = m.picks.filter((p) => p.source === 'bet99');
+  const exact = b99.filter((p) => p.resolvedHow === 'exact');
+  const inferred = b99.filter((p) => p.resolvedHow === 'inferred');
+  const unknown = b99.filter((p) => GB.isAnonymousPick(p));
+  const resolved = exact.concat(inferred);
+  console.log('       BET99 assignment: exact ' + exact.length + ', inferred ' + inferred.length + ', unknown ' + unknown.length);
+  assert.strictEqual(exact.length + inferred.length + unknown.length, 102);
+  assert.ok(resolved.length > 0, 'at least some BET99 rows get a player from a matching estimate');
+  assert.ok(unknown.length > 0, 'some BET99 rows stay unnamed');
+  resolved.forEach((p) => {
+    assert.strictEqual(p.originalPick, 'BET99 bet');
+    assert.ok(p.pick && p.pick !== 'BET99 bet');
+    assert.ok(p.inferred);
+    assert.ok(!GB.isAnonymousPick(p));
+  });
+  unknown.forEach((p) => { assert.ok(GB.isAnonymousPick(p)); });
+  const table = GB.playerTable(m.picks, 1);
+  assert.ok(!table.some((r) => /bet99/i.test(r.key) || r.key === 'bet bet'), 'no fake BET99 player row');
+  resolved.forEach((p) => {
+    const row = table.find((r) => GB.namesLikelySame(r.key, p.pick));
+    assert.ok(row, 'resolved player should be in the table at minBets 1: ' + p.pick);
+  });
+  const off = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: false, real: REAL });
+  assert.ok(!off.picks.some((p) => p.source === 'x-estimate'));
+  assert.strictEqual(off.picks.filter((p) => p.source === 'bet99' && (p.resolvedHow === 'exact' || p.resolvedHow === 'inferred')).length, resolved.length);
+});
+
+test('Wrapped 2026 uses the real ledger only and ships as a page', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.join(__dirname, '..', 'public');
+  assert.ok(fs.existsSync(path.join(root, 'wrapped.html')));
+  assert.ok(fs.existsSync(path.join(root, 'css', 'wrapped.css')));
+  assert.ok(fs.existsSync(path.join(root, 'js', 'wrapped.js')));
+  const html = fs.readFileSync(path.join(root, 'wrapped.html'), 'utf8');
+  assert.ok(html.includes('GreenBook Wrapped 2026'));
+  const js = fs.readFileSync(path.join(root, 'js', 'wrapped.js'), 'utf8');
+  assert.ok(js.includes('includeEstimates: false'));
+  const off = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: false, real: REAL });
+  const y = off.picks.filter((p) => String(p.date || '').slice(0, 4) === '2026' && p.source !== 'x-estimate');
+  const s = GB.summarize(y);
+  assert.ok(y.length > 0 && Number.isFinite(s.staked) && Number.isFinite(s.profit));
+  assert.ok(!y.some((p) => p.source === 'x-estimate'));
+});
+
 /* ---------- weekly card caption ---------- */
 test('caption is short, has the 19+ line, no posting', () => {
   const picks = GB.importText(md).picks.filter((p) => p.tournament === 'Hero World Challenge');
