@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F3F1EC">
+<meta name="description" content="GreenBook: a yardage book for golf picks. Tracks picks only; it does not place bets.">
+<title>GreenBook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <div>
+      <h1 class="brand">GreenBook</h1>
+      <p class="tagline">Yardage book for golf picks</p>
+    </div>
+    <div class="seg" role="group" aria-label="Odds format">
+      <button type="button" data-odds="american" aria-pressed="true">US</button>
+      <button type="button" data-odds="decimal" aria-pressed="false">Dec</button>
+      <button type="button" data-odds="implied" aria-pressed="false">%</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- SUMMARY -->
+    <section class="view" id="view-book" aria-labelledby="h-book">
+      <h2 class="eyebrow" id="h-book">All time</h2>
+      <div class="verdict">
+        <div class="verdict-num" id="sum-profit">0.00u</div>
+        <p class="verdict-line" id="sum-line">No settled picks yet.</p>
+      </div>
+      <dl class="ledger" id="sum-ledger"></dl>
+
+      <h2 class="eyebrow">By market</h2>
+      <div class="sheet-wrap">
+        <table class="sheet" id="market-table">
+          <thead><tr><th>Market</th><th class="n">Bets</th><th class="n">Staked</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">CLV</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="fine">ROI = profit ÷ units staked on settled picks (win, loss, push). Void and pending are left out.
+        CLV = implied chance at the closing odds minus implied chance at the odds you took, averaged over picks that have closing odds (points; relative change in brackets). Positive means you beat the close.</p>
+    </section>
+
+    <!-- PICKS -->
+    <section class="view" id="view-picks" hidden aria-labelledby="h-picks">
+      <div class="row-between">
+        <h2 class="eyebrow" id="h-picks">Picks</h2>
+        <button type="button" class="btn btn-ink" id="btn-add">Add pick</button>
+      </div>
+      <div class="chips" role="group" aria-label="Filter picks">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-filter="pending" aria-pressed="false">Pending</button>
+        <button type="button" class="chip" data-filter="settled" aria-pressed="false">Settled</button>
+      </div>
+      <label class="search"><span class="sr">Search picks</span>
+        <input type="search" id="pick-search" placeholder="Search player or tournament" autocomplete="off">
+      </label>
+      <ol class="picklist" id="pick-list"></ol>
+      <p class="empty" id="picks-empty" hidden>No picks yet. Add one, or import a file under Data.</p>
+      <button type="button" class="btn btn-quiet" id="btn-more" hidden>Show more</button>
+    </section>
+
+    <!-- EVENTS -->
+    <section class="view" id="view-events" hidden aria-labelledby="h-events">
+      <h2 class="eyebrow" id="h-events">Event history</h2>
+      <ol class="events" id="event-list"></ol>
+      <p class="empty" id="events-empty" hidden>No events yet.</p>
+    </section>
+
+    <!-- WEEKLY CARD -->
+    <section class="view" id="view-card" hidden aria-labelledby="h-card">
+      <h2 class="eyebrow" id="h-card">Weekly card</h2>
+      <label class="field"><span>Event</span><select id="card-event"></select></label>
+      <label class="field"><span>Title on card</span><input id="card-title" type="text" maxlength="60"></label>
+      <div class="card-frame"><canvas id="card-canvas" width="1600" height="900" aria-label="Betting card preview"></canvas></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ink" id="btn-png">Download PNG</button>
+        <button type="button" class="btn" id="btn-copy">Copy text</button>
+      </div>
+      <label class="field"><span>Caption (for you to paste)</span><textarea id="card-caption" rows="7" readonly></textarea></label>
+      <p class="fine" id="card-status" role="status"></p>
+      <p class="fine">Draft only. GreenBook never posts anywhere. Download or copy, then post it yourself.</p>
+    </section>
+
+    <!-- DATA -->
+    <section class="view" id="view-data" hidden aria-labelledby="h-data">
+      <h2 class="eyebrow" id="h-data">Import</h2>
+      <p class="prose">Pick a file from your computer. It is read here in the browser and saved only in this browser. Nothing is uploaded.</p>
+      <ul class="prose list">
+        <li><b>picks-log.md</b> table: Date | Tournament | Market | Pick | Odds taken | Book | Link | Units | Result | Closing odds</li>
+        <li><b>GreenBook CSV</b> (the file Export makes)</li>
+        <li><b>Your old GOLF BETS file</b>: the .xlsx (season sheets 2022 onward are read; Outright and Betting Card sheets are skipped) or one season sheet saved as CSV</li>
+      </ul>
+      <label class="field"><span>Odds in the old GOLF BETS file</span>
+        <select id="legacy-odds">
+          <option value="auto">Work it out per sheet (recommended)</option>
+          <option value="decimal">Decimal: 126 means 125/1 (+12500)</option>
+          <option value="american">American: 126 means +126</option>
+        </select>
+      </label>
+      <label class="btn btn-ink file-btn">Choose file…
+        <input type="file" id="file-input" accept=".md,.markdown,.txt,.csv,.xlsx" hidden>
+      </label>
+      <div class="report" id="import-report" role="status" hidden></div>
+
+      <h2 class="eyebrow">Export</h2>
+      <div class="actions">
+        <button type="button" class="btn" id="btn-export">Export CSV</button>
+        <button type="button" class="btn btn-danger" id="btn-clear">Delete all picks</button>
+      </div>
+      <p class="fine">Your data lives in this browser's storage. Export now and then as a backup; clearing browser data deletes it.</p>
+    </section>
+  </main>
+
+  <footer class="foot">19+. Gamble responsibly. This app only tracks picks; it does not place bets.</footer>
+</div>
+
+<nav class="tabbar" aria-label="Sections">
+  <button type="button" data-view="book" aria-current="page">Book</button>
+  <button type="button" data-view="picks">Picks</button>
+  <button type="button" data-view="events">Events</button>
+  <button type="button" data-view="card">Card</button>
+  <button type="button" data-view="data">Data</button>
+</nav>
+
+<dialog id="pick-dialog" aria-labelledby="dlg-title">
+  <form id="pick-form" method="dialog" novalidate>
+    <h2 class="dlg-title" id="dlg-title">Add pick</h2>
+    <div class="grid">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Tournament</span><input name="tournament" type="text" list="tournament-list" required></label>
+      <label class="field"><span>Market</span><select name="market"></select></label>
+      <label class="field"><span>Pick</span><input name="pick" type="text" required></label>
+      <label class="field"><span>Odds taken (American)</span><input name="odds" type="text" inputmode="text" placeholder="+2000 or -118" required></label>
+      <label class="field"><span>Units</span><input name="units" type="number" step="0.05" min="0.05" value="1" required></label>
+      <label class="field"><span>Book</span><input name="book" type="text"></label>
+      <label class="field"><span>Link</span><input name="link" type="url" placeholder="https://"></label>
+      <label class="field"><span>Result</span><select name="result">
+        <option value="pending">Pending</option><option value="win">Win</option><option value="loss">Loss</option>
+        <option value="push">Push</option><option value="void">Void</option></select></label>
+      <label class="field"><span>Closing odds</span><input name="closing" type="text" placeholder="optional"></label>
+      <label class="field wide"><span>Notes</span><input name="notes" type="text"></label>
+    </div>
+    <p class="fine" id="pl-note" hidden></p>
+    <p class="form-error" id="form-error" role="alert"></p>
+    <div class="actions">
+      <button type="submit" class="btn btn-ink" value="save">Save</button>
+      <button type="button" class="btn" id="btn-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger push-right" id="btn-delete" hidden>Delete</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="tournament-list"></datalist>
+
+<script src="js/core.js"></script>
+<script src="js/xlsx.js"></script>
+<script src="js/card.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

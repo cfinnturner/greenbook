@@ -1,0 +1,518 @@
+/* GreenBook core: pure functions (odds, profit, ROI, CLV, parsing, import).
+   No DOM here, so it can be tested with plain node:  node tests/run.js
+   Works as a browser global (window.GB) and as a node module. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.GB = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var MARKETS = ['Outright', 'Top 5', 'Top 10', 'Top 20', '72-hole matchup', 'First-round leader', 'Other'];
+  var RESULTS = ['pending', 'win', 'loss', 'push', 'void'];
+
+  /* ---------- odds ---------- */
+
+  // Parse American odds text: "+2000", "2000", "-118", "EVEN"/"EV" -> number, else null.
+  function parseAmerican(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'number') return isFinite(v) && Math.abs(v) >= 100 ? v : null;
+    var s = String(v).trim().replace(/\s+/g, '').replace(/[−–]/g, '-');
+    if (!s) return null;
+    if (/^(even|evs?|ev)$/i.test(s)) return 100;
+    if (!/^[+-]?\d+(\.\d+)?$/.test(s)) return null;
+    var n = parseFloat(s);
+    if (Math.abs(n) < 100) return null; // American odds are always +100 or more / -100 or less
+    return n;
+  }
+
+  function americanToDecimal(a) {
+    if (a === null || a === undefined) return null;
+    return a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a);
+  }
+
+  function americanToImplied(a) {
+    if (a === null || a === undefined) return null;
+    return a > 0 ? 100 / (a + 100) : Math.abs(a) / (Math.abs(a) + 100);
+  }
+
+  // Decimal (e.g. 126 meaning 125/1, or 1.83) -> American, rounded to whole number.
+  function decimalToAmerican(d) {
+    if (!(d > 1)) return null;
+    var a = d >= 2 ? (d - 1) * 100 : -100 / (d - 1);
+    return Math.round(a);
+  }
+
+  function formatAmerican(a) {
+    if (a === null || a === undefined || !isFinite(a)) return '';
+    var r = Math.round(a);
+    return r > 0 ? '+' + r : String(r);
+  }
+
+  // Display odds in the chosen view: 'american' | 'decimal' | 'implied'
+  function formatOdds(a, view) {
+    if (a === null || a === undefined) return '';
+    if (view === 'decimal') return americanToDecimal(a).toFixed(2);
+    if (view === 'implied') return (americanToImplied(a) * 100).toFixed(1) + '%';
+    return formatAmerican(a);
+  }
+
+  /* ---------- profit / summary ---------- */
+
+  function round(n, dp) {
+    var f = Math.pow(10, dp === undefined ? 2 : dp);
+    return Math.round((n + Number.EPSILON) * f) / f;
+  }
+
+  // Profit in units for one pick.
+  // Imported old-sheet rows carry `pl` (the settled +/- from his sheet, which already
+  // includes dead heats / each-way); that wins over the odds maths when present.
+  function pickProfit(p) {
+    if (typeof p.pl === 'number' && isFinite(p.pl) && p.result !== 'pending') return p.pl;
+    var u = Number(p.units) || 0;
+    if (p.result === 'win') return u * (americanToDecimal(p.odds) - 1);
+    if (p.result === 'loss') return -u;
+    return 0; // push, void, pending
+  }
+
+  function isSettled(p) { return p.result === 'win' || p.result === 'loss' || p.result === 'push'; }
+
+  // CLV for one pick: implied(closing) - implied(taken). Positive = you beat the close.
+  function pickCLV(p) {
+    if (p.closing === null || p.closing === undefined || p.odds === null || p.odds === undefined) return null;
+    var t = americanToImplied(p.odds), c = americanToImplied(p.closing);
+    return { points: c - t, relative: c / t - 1 };
+  }
+
+  function summarize(picks) {
+    var s = { count: picks.length, pending: 0, settled: 0, wins: 0, losses: 0, pushes: 0, voids: 0,
+      staked: 0, profit: 0, roi: null, clvCount: 0, clvPoints: null, clvRelative: null };
+    var clvP = 0, clvR = 0;
+    picks.forEach(function (p) {
+      if (p.result === 'pending') s.pending++;
+      if (p.result === 'void') s.voids++;
+      if (isSettled(p)) {
+        s.settled++;
+        s.staked += Number(p.units) || 0;
+        s.profit += pickProfit(p);
+        if (p.result === 'win') s.wins++;
+        if (p.result === 'loss') s.losses++;
+        if (p.result === 'push') s.pushes++;
+      }
+      var c = pickCLV(p);
+      if (c) { s.clvCount++; clvP += c.points; clvR += c.relative; }
+    });
+    if (s.staked > 0) s.roi = s.profit / s.staked;
+    if (s.clvCount) { s.clvPoints = clvP / s.clvCount; s.clvRelative = clvR / s.clvCount; }
+    return s;
+  }
+
+  function byMarket(picks) {
+    var groups = {};
+    picks.forEach(function (p) { (groups[p.market] = groups[p.market] || []).push(p); });
+    return MARKETS.filter(function (m) { return groups[m]; })
+      .map(function (m) { return { market: m, summary: summarize(groups[m]) }; });
+  }
+
+  // Events: grouped by year + tournament, newest first.
+  function events(picks) {
+    var map = {};
+    picks.forEach(function (p) {
+      var key = (p.date || '').slice(0, 4) + '|' + norm(p.tournament);
+      if (!map[key]) map[key] = { key: key, tournament: p.tournament, date: p.date, order: p.order || 0, picks: [] };
+      var e = map[key];
+      e.picks.push(p);
+      if ((p.date || '') > (e.date || '')) e.date = p.date;
+      if ((p.order || 0) < e.order) e.order = p.order || 0;
+    });
+    return Object.keys(map).map(function (k) {
+      var e = map[k]; e.summary = summarize(e.picks); return e;
+    }).sort(function (a, b) {
+      if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? 1 : -1;
+      return a.order - b.order;
+    });
+  }
+
+  /* ---------- picks ---------- */
+
+  function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+  function normalizeMarket(raw) {
+    var s = norm(raw);
+    if (!s) return 'Other';
+    for (var i = 0; i < MARKETS.length; i++) if (norm(MARKETS[i]) === s) return MARKETS[i];
+    if (/^(outright|winner|to win)$/.test(s)) return 'Outright';
+    if (/top\s*5\b/.test(s)) return 'Top 5';
+    if (/top\s*10\b/.test(s)) return 'Top 10';
+    if (/top\s*20\b/.test(s)) return 'Top 20';
+    if (/match.?up|72.?hole|h2h|head.?to.?head/.test(s)) return '72-hole matchup';
+    if (/(first|1st).?round.?leader|^frl$/.test(s)) return 'First-round leader';
+    if (/^outright\b/.test(s)) return 'Outright';
+    return 'Other';
+  }
+
+  function normalizeResult(raw) {
+    var s = norm(raw);
+    if (!s || s === '-' || s === 'pending' || s === 'open') return 'pending';
+    if (/^(w|win|won)$/.test(s)) return 'win';
+    if (/^(l|loss|lose|lost)$/.test(s)) return 'loss';
+    if (/^(p|push)$/.test(s)) return 'push';
+    if (/^(v|void|voided|cancel+ed|dnp)$/.test(s)) return 'void';
+    return null;
+  }
+
+  // Key used to spot duplicates on re-import. Result and closing odds are NOT part of
+  // the key, so re-importing a file with new results updates the pick instead of copying it.
+  // Units are rounded to 1 decimal because the old sheet's CSV shows 1.7 where the
+  // .xlsx holds 1.6875 - the same bet must match either way.
+  function pickKey(p) {
+    return [p.date || '', norm(p.tournament), p.market, norm(p.pick), p.odds === null ? '' : Math.round(p.odds),
+      round(Number(p.units) || 0, 1)].join('|');
+  }
+
+  var idCounter = 0;
+  function newId() {
+    idCounter++;
+    return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + idCounter;
+  }
+
+  function makePick(f) {
+    return {
+      id: f.id || newId(),
+      date: f.date || '',
+      tournament: String(f.tournament || '').trim(),
+      market: MARKETS.indexOf(f.market) >= 0 ? f.market : normalizeMarket(f.market),
+      pick: String(f.pick || '').trim(),
+      odds: f.odds === undefined ? null : f.odds,
+      book: String(f.book || '').trim(),
+      link: String(f.link || '').trim(),
+      units: f.units === undefined || f.units === '' || f.units === null ? 1 : Number(f.units),
+      result: f.result || 'pending',
+      closing: f.closing === undefined ? null : f.closing,
+      notes: String(f.notes || '').trim(),
+      pl: typeof f.pl === 'number' ? f.pl : undefined,
+      order: f.order || 0,
+      importKey: f.importKey || ''
+    };
+  }
+
+  // Merge incoming picks into existing ones. Same key -> update result/closing (if the
+  // incoming row has them) instead of adding. Identical rows inside ONE file are kept
+  // apart with an occurrence number (#2, #3...) so a genuine double bet is not lost.
+  function mergePicks(existing, incoming) {
+    var byKey = {};
+    existing.forEach(function (p) { byKey[p.importKey || pickKey(p) + '#1'] = p; });
+    var seen = {}, added = 0, updated = 0, unchanged = 0;
+    var out = existing.slice();
+    incoming.forEach(function (p) {
+      var base = pickKey(p);
+      seen[base] = (seen[base] || 0) + 1;
+      var key = base + '#' + seen[base];
+      var cur = byKey[key];
+      if (!cur) {
+        p.importKey = key;
+        byKey[key] = p; out.push(p); added++;
+        return;
+      }
+      var changed = false;
+      if (p.result !== 'pending' && cur.result !== p.result) { cur.result = p.result; changed = true; }
+      // Ignore tiny P/L differences: a CSV shows -1.7 where the .xlsx holds -1.6875.
+      if (typeof p.pl === 'number' && (typeof cur.pl !== 'number' || Math.abs(cur.pl - p.pl) > 0.06)) { cur.pl = p.pl; changed = true; }
+      if (p.closing !== null && cur.closing !== p.closing) { cur.closing = p.closing; changed = true; }
+      if (changed) updated++; else unchanged++;
+    });
+    return { picks: out, added: added, updated: updated, unchanged: unchanged };
+  }
+
+  /* ---------- text parsing ---------- */
+
+  // RFC 4180-ish CSV parser (quotes, commas and newlines inside quotes).
+  function parseCSV(text) {
+    text = String(text).replace(/^﻿/, '');
+    var rows = [], row = [], field = '', i = 0, q = false;
+    while (i < text.length) {
+      var ch = text[i];
+      if (q) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
+          q = false; i++; continue;
+        }
+        field += ch; i++; continue;
+      }
+      if (ch === '"') { q = true; i++; continue; }
+      if (ch === ',') { row.push(field); field = ''; i++; continue; }
+      if (ch === '\r') { i++; continue; }
+      if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; i++; continue; }
+      field += ch; i++;
+    }
+    if (field !== '' || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+
+  function csvEscape(v) {
+    var s = v === null || v === undefined ? '' : String(v);
+    // Guard against spreadsheet formula injection when opened in Excel/Sheets.
+    if (/^[=@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  var EXPORT_COLUMNS = ['Date', 'Tournament', 'Market', 'Pick', 'Odds taken', 'Book', 'Link', 'Units', 'Result',
+    'Closing odds', 'Profit (units)', 'Notes'];
+
+  function exportCSV(picks) {
+    var lines = [EXPORT_COLUMNS.join(',')];
+    picks.forEach(function (p) {
+      lines.push([p.date, p.tournament, p.market, p.pick, formatAmerican(p.odds), p.book, p.link, p.units,
+        p.result === 'pending' ? '' : p.result, formatAmerican(p.closing),
+        p.result === 'pending' ? '' : round(pickProfit(p), 2), p.notes].map(csvEscape).join(','));
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  function headerIndex(header) {
+    var idx = {};
+    header.forEach(function (h, i) {
+      var k = norm(h).replace(/[^a-z ]/g, '').trim();
+      if (k === 'date') idx.date = i;
+      else if (k === 'tournament' || k === 'event') idx.tournament = i;
+      else if (k === 'market' || k === 'bet type') idx.market = i;
+      else if (k === 'pick' || k === 'player') idx.pick = i;
+      else if (k === 'odds taken' || k === 'odds') idx.odds = i;
+      else if (k === 'book' || k === 'sportsbook') idx.book = i;
+      else if (k === 'link' || k === 'url') idx.link = i;
+      else if (k === 'units' || k === 'stake') idx.units = i;
+      else if (k === 'result') idx.result = i;
+      else if (k === 'closing odds' || k === 'closing' || k === 'close') idx.closing = i;
+      else if (k === 'notes' || k === 'note') idx.notes = i;
+      else if (k === 'profit units' || k === 'profit') idx.profit = i;
+    });
+    return idx;
+  }
+
+  function normDate(s) {
+    s = String(s || '').trim();
+    var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+    m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); // M/D/YYYY
+    if (m) return m[3] + '-' + pad(m[1]) + '-' + pad(m[2]);
+    return s;
+  }
+  function pad(n) { return ('0' + n).slice(-2); }
+
+  // Rows (array of arrays with a header row first) in picks-log / GreenBook export format.
+  function picksFromTable(rows) {
+    var errors = [], picks = [];
+    if (!rows.length) return { picks: picks, errors: ['No rows found.'] };
+    var idx = headerIndex(rows[0]);
+    if (idx.pick === undefined || idx.tournament === undefined) {
+      return { picks: picks, errors: ['Header row needs at least Tournament and Pick columns.'] };
+    }
+    var get = function (r, k) { return idx[k] === undefined ? '' : String(r[idx[k]] === undefined ? '' : r[idx[k]]).trim(); };
+    rows.slice(1).forEach(function (r, n) {
+      if (!r.some(function (c) { return String(c).trim(); })) return;
+      var line = n + 2;
+      var oddsTxt = get(r, 'odds'), closeTxt = get(r, 'closing');
+      var odds = parseAmerican(oddsTxt), closing = parseAmerican(closeTxt);
+      if (oddsTxt && odds === null) { errors.push('Row ' + line + ': odds "' + oddsTxt + '" not understood, skipped.'); return; }
+      if (closeTxt && closing === null) errors.push('Row ' + line + ': closing odds "' + closeTxt + '" not understood, left blank.');
+      var result = normalizeResult(get(r, 'result'));
+      if (result === null) { errors.push('Row ' + line + ': result "' + get(r, 'result') + '" not understood, set to pending.'); result = 'pending'; }
+      var unitsTxt = get(r, 'units');
+      var units = unitsTxt === '' ? 1 : parseFloat(unitsTxt);
+      if (!(units > 0)) { errors.push('Row ' + line + ': units "' + unitsTxt + '" not understood, skipped.'); return; }
+      if (!get(r, 'pick')) { errors.push('Row ' + line + ': no pick, skipped.'); return; }
+      // GreenBook's own export carries "Profit (units)"; keep it so imported old-sheet
+      // results (dead heats, each-way) survive an export -> import round trip.
+      var profit = num(get(r, 'profit'));
+      picks.push(makePick({ date: normDate(get(r, 'date')), tournament: get(r, 'tournament'), market: get(r, 'market'),
+        pick: get(r, 'pick'), odds: odds, book: get(r, 'book'), link: get(r, 'link'), units: units,
+        result: result, closing: closing, notes: get(r, 'notes'), order: line,
+        pl: result !== 'pending' && profit !== null ? profit : undefined }));
+    });
+    return { picks: picks, errors: errors };
+  }
+
+  // Markdown table -> rows. Ignores the |---|---| separator line and text outside the table.
+  function parseMarkdownTable(text) {
+    var rows = [];
+    String(text).split(/\r?\n/).forEach(function (line) {
+      var t = line.trim();
+      if (!/^\|.*\|$/.test(t)) return;
+      var cells = t.slice(1, -1).split('|').map(function (c) { return c.trim(); });
+      if (cells.every(function (c) { return /^:?-{2,}:?$/.test(c) || c === ''; }) && cells.some(function (c) { return c; })) return;
+      rows.push(cells);
+    });
+    // If the table has no header row (just data rows like the sample), add the standard one.
+    if (rows.length && headerIndex(rows[0]).pick === undefined) {
+      rows.unshift(['Date', 'Tournament', 'Market', 'Pick', 'Odds taken', 'Book', 'Link', 'Units', 'Result', 'Closing odds']);
+    }
+    return rows;
+  }
+
+  /* ---------- Finn's old season sheets ----------
+     Layout (each season sheet, or the sheet saved as CSV):
+       title line   "<YEAR> Season +/- :", season $ total, ..., unit size ($20)
+       event row    tournament name in column A, rest blank
+       header row   Player | Bet Type | Odds | Units | Result | (+/-)   (optional OAD: <name> off to the right)
+       bet rows     player, bet type, odds, units staked, units +/- (settled), dollars +/-
+       totals row   blank player, totals
+     Odds in those sheets are mostly DECIMAL (126 = 125/1 = +12500; 1.83 = -120); some older
+     seasons use American with negatives. oddsMode: 'auto' | 'decimal' | 'american'. */
+
+  function num(v) {
+    if (typeof v === 'number') return v;
+    var s = String(v === undefined || v === null ? '' : v).trim().replace(/[$,\s]/g, '');
+    if (!s) return null;
+    var neg = /^\(.*\)$/.test(s) || /^-/.test(s);
+    s = s.replace(/[()+-]/g, '');
+    if (!/^\d+(\.\d+)?$|^\.\d+$/.test(s)) return null;
+    return neg ? -parseFloat(s) : parseFloat(s);
+  }
+
+  function isLegacyHeader(r) {
+    return r && norm(r[0]) === 'player' && norm(r[1]) === 'bet type' && norm(r[2]) === 'odds';
+  }
+
+  function looksLikeLegacy(rows) {
+    return rows.some(isLegacyHeader);
+  }
+
+  function legacySeasonYear(rows, fallbackName) {
+    for (var i = 0; i < Math.min(rows.length, 5); i++) {
+      var m = String(rows[i][0] || '').match(/(20\d{2})\s*season/i);
+      if (m) return m[1];
+    }
+    var f = String(fallbackName || '').match(/(20\d{2})/);
+    return f ? f[1] : null;
+  }
+
+  // Odds written with a sign, optionally in brackets: "+2000", "-118", "(+2000)", "(+2000".
+  var SIGNED_ODDS = /^\s*\(?\s*([+-]\s*\d+(?:\.\d+)?)\s*\)?\s*$/;
+
+  // Decide per sheet by majority: signed/negative prices vote American; decimal-looking
+  // prices (between 1 and 2, or with a fraction like 12.5) vote decimal. Ties -> decimal.
+  function detectLegacyOddsMode(rows) {
+    var am = 0, dec = 0, inBlock = false;
+    rows.forEach(function (r) {
+      if (isLegacyHeader(r)) { inBlock = true; return; }
+      if (!inBlock || !r || !String(r[0] || '').trim()) return;
+      var raw = r[2];
+      if (typeof raw === 'string' && SIGNED_ODDS.test(raw)) { am++; return; }
+      var n = num(raw);
+      if (n === null) return;
+      if (n < 0) am++;
+      else if (n > 1 && (n < 2 || (n < 50 && n !== Math.floor(n)))) dec++;
+    });
+    return am > dec ? 'american' : 'decimal';
+  }
+
+  // Event name from the row above a header: "Name" in column A, or "EVENT:" | "Name".
+  function legacyEventName(r) {
+    var a = String((r || [])[0] || '').trim();
+    if (/^event\s*:?$/i.test(a)) return String(r[1] || '').trim();
+    if (/season/i.test(a)) return '';
+    return a;
+  }
+
+  function legacyOddsToAmerican(raw, mode) {
+    var sm = typeof raw === 'string' && raw.match(SIGNED_ODDS);
+    if (sm) return parseAmerican(sm[1].replace(/\s+/g, '')); // explicit sign = American
+    var n = num(raw);
+    if (n === null) return null;
+    if (mode === 'american') return n < 0 ? (n <= -100 ? n : null) : (n >= 100 ? n : decimalToAmerican(n));
+    // decimal
+    if (n < 0) return n <= -100 ? n : null;
+    return decimalToAmerican(n);
+  }
+
+  function picksFromLegacy(rows, opts) {
+    opts = opts || {};
+    var year = opts.year || legacySeasonYear(rows, opts.name);
+    var errors = [], picks = [];
+    if (!year) { errors.push('Could not tell the season year; using ' + (opts.defaultYear || new Date().getFullYear()) + '.'); year = String(opts.defaultYear || new Date().getFullYear()); }
+    var mode = opts.oddsMode && opts.oddsMode !== 'auto' ? opts.oddsMode : detectLegacyOddsMode(rows);
+    var event = '', inBlock = false;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i] || [];
+      var a = String(r[0] === undefined ? '' : r[0]).trim();
+      if (isLegacyHeader(r)) {
+        // event name = closest non-empty column-A row above the header
+        for (var j = i - 1; j >= 0; j--) {
+          if (String((rows[j] || [])[0] || '').trim()) { event = legacyEventName(rows[j]); break; }
+        }
+        inBlock = true; continue;
+      }
+      if (!inBlock || !a) continue;
+      var units = num(r[3]);
+      if (units === null || units <= 0) continue; // event name rows / notes, not a bet
+      var odds = legacyOddsToAmerican(r[2], mode);
+      var resRaw = r[4], plUnits = num(resRaw);
+      var result = 'pending';
+      if (plUnits !== null) result = plUnits > 0 ? 'win' : plUnits < 0 ? 'loss' : 'push';
+      if (odds === null && String(r[2] || '').trim()) errors.push(event + ' / row ' + (i + 1) + ': odds "' + r[2] + '" not understood, left blank.');
+      var rawMarket = String(r[1] || '').trim();
+      var market = normalizeMarket(rawMarket);
+      picks.push(makePick({
+        date: year + '-01-01', tournament: event || 'Unknown event', market: market, pick: a,
+        odds: odds, units: units, result: result,
+        pl: plUnits === null ? undefined : plUnits,
+        notes: 'Imported from ' + year + ' sheet' + (rawMarket && rawMarket !== market ? '; bet type: ' + rawMarket : ''),
+        order: i + 1
+      }));
+    }
+    return { picks: picks, errors: errors, year: year, oddsMode: mode };
+  }
+
+  /* ---------- top-level text import ---------- */
+
+  // Detects the format of a text file and returns { format, picks, errors }.
+  function importText(text, opts) {
+    opts = opts || {};
+    var trimmed = String(text).replace(/^﻿/, '');
+    var name = String(opts.name || '');
+    var isMd = /\.(md|markdown|txt)$/i.test(name) ||
+      (!/\.csv$/i.test(name) && /^\s*\|.*\|.*\|\s*$/m.test(trimmed) && !/^[^|\n]*,[^|\n]*,/.test(trimmed.split('\n')[0]));
+    if (isMd) {
+      var md = picksFromTable(parseMarkdownTable(trimmed));
+      md.format = 'picks-log markdown'; return md;
+    }
+    var rows = parseCSV(trimmed);
+    if (looksLikeLegacy(rows)) {
+      var lg = picksFromLegacy(rows, opts);
+      lg.format = 'old season sheet (' + lg.year + ', odds read as ' + lg.oddsMode + ')'; return lg;
+    }
+    var gb = picksFromTable(rows);
+    gb.format = 'GreenBook CSV'; return gb;
+  }
+
+  /* ---------- weekly card caption ---------- */
+
+  function caption(title, picks, view) {
+    var foot = '19+. Gamble responsibly.';
+    var head = title + ' card';
+    var lines = picks.map(function (p) {
+      return p.pick + ' ' + p.market + ' ' + formatOdds(p.odds, view || 'american') + ' (' + fmtUnits(p.units) + ')';
+    });
+    var out, shown = lines.length;
+    do {
+      var body = lines.slice(0, shown);
+      if (shown < lines.length) body.push('+' + (lines.length - shown) + ' more');
+      out = head + '\n\n' + body.join('\n') + '\n\n' + foot;
+      shown--;
+    } while (out.length > 280 && shown > 0);
+    return out;
+  }
+
+  function fmtUnits(u) { return round(Number(u) || 0, 2) + 'u'; }
+
+  return {
+    MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
+    parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
+    decimalToAmerican: decimalToAmerican, formatAmerican: formatAmerican, formatOdds: formatOdds,
+    pickProfit: pickProfit, pickCLV: pickCLV, summarize: summarize, byMarket: byMarket, events: events,
+    normalizeMarket: normalizeMarket, normalizeResult: normalizeResult, pickKey: pickKey, makePick: makePick,
+    mergePicks: mergePicks, parseCSV: parseCSV, exportCSV: exportCSV, parseMarkdownTable: parseMarkdownTable,
+    picksFromTable: picksFromTable, picksFromLegacy: picksFromLegacy, looksLikeLegacy: looksLikeLegacy,
+    detectLegacyOddsMode: detectLegacyOddsMode, legacyOddsToAmerican: legacyOddsToAmerican,
+    importText: importText, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num
+  };
+});

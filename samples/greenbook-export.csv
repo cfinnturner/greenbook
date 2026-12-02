@@ -1,0 +1,4 @@
+Date,Tournament,Market,Pick,Odds taken,Book,Link,Units,Result,Closing odds,Profit (units),Notes
+2026-11-13,Sample Invitational,Outright,Made-up Golfer One,+4000,SampleBook,https://example.com,0.5,loss,+3500,-0.5,MADE-UP test row
+2026-11-13,Sample Invitational,First-round leader,Made-up Golfer Two,+6600,SampleBook,,0.5,win,,33,"MADE-UP, with a comma"
+2026-11-13,Sample Invitational,Top 5,Made-up Golfer Three,+450,SampleBook,,1,void,,0,MADE-UP test row
