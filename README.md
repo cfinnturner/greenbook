@@ -11,6 +11,15 @@ to a sportsbook, and never posts to X or anywhere else.
 
 19+. Gamble responsibly.
 
+## Bundled 2022–2026 history
+
+The app now opens with Finn's real 2022–2026 golf picks already loaded (`public/js/bundled-picks.js`,
+1,949 picks from the season sheets of his GOLF BETS workbook). Your edits and imports are still saved
+only in your browser, and they win over the bundle on later visits. **Data → Reset to bundled data**
+puts the bundled set back. You can still import other files as before. This repo is public and
+contains that betting history by Finn's choice (1 Dec 2026). To rebuild the bundle from the workbook:
+`node tests/build-bundle.js "path\to\GOLF BETS.xlsx"` (it prints totals only).
+
 ## Your data stays in your browser
 
 Everything is saved in this browser's local storage. There is no server, no login, no account and
@@ -69,4 +78,5 @@ odds, it is updated instead.
 
 `node tests/run.js` (plain node, no packages, no network). `samples/` holds **made-up** files used
 by the tests; `python tests/make_sample_xlsx.py` rebuilds the sample workbook.
-Never put real bets in this repo; `.gitignore` blocks spreadsheet and CSV files outside `samples/`.
+The only real bets in the repo are in `public/js/bundled-picks.js` (see above); `.gitignore` still
+blocks spreadsheet and CSV files outside `samples/`, so never commit the workbook itself.

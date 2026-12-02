@@ -3,8 +3,10 @@
   'use strict';
   var GB = window.GB;
   var STORE = 'greenbook.v1';
+  var seeded = false; // true when load() fell back to the bundled history
   var state = load();
-  var ui = { filter: 'all', search: '', limit: 100, editing: null, openEvent: null };
+  if (seeded) save(); // so later edits in this browser stick
+  var ui ={ filter: 'all', search: '', limit: 100, editing: null, openEvent: null };
 
   function $(s) { return document.querySelector(s); }
   function $$(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
@@ -15,12 +17,20 @@
   }
   function safeUrl(u) { return /^https?:\/\//i.test(u || '') ? u : ''; }
 
+  // Saved state with picks wins (your edits and imports). Missing, corrupt or empty storage
+  // (including the empty v1 preview) starts from a copy of the bundled 2022–2026 history.
   function load() {
+    var settings = null;
     try {
       var d = JSON.parse(localStorage.getItem(STORE) || 'null');
-      if (d && Array.isArray(d.picks)) { d.settings = d.settings || {}; return d; }
-    } catch (e) { /* corrupt or blocked storage: start empty */ }
-    return { picks: [], settings: { oddsView: 'american' } };
+      if (d && typeof d === 'object') {
+        if (d.settings && typeof d.settings === 'object') settings = d.settings;
+        if (Array.isArray(d.picks) && d.picks.length) { d.settings = settings || {}; return d; }
+      }
+    } catch (e) { /* corrupt or blocked storage: fall back to the bundle */ }
+    var picks = GB.bundledCopy(window.GREENBOOK_BUNDLED);
+    seeded = picks.length > 0;
+    return { picks: picks, settings: settings || { oddsView: 'american' } };
   }
   function save() {
     try { localStorage.setItem(STORE, JSON.stringify(state)); }
@@ -316,7 +326,14 @@
     if (!state.picks.length) return;
     if (!confirm('Delete all ' + state.picks.length + ' picks from this browser? Export a CSV first if you want a backup.')) return;
     state.picks = []; save(); renderAll();
-    report('All picks deleted from this browser.');
+    report('All picks deleted from this browser. Next time the app opens with an empty book it loads the bundled history again.');
+  });
+  $('#btn-reset').addEventListener('click', function () {
+    var fresh = GB.bundledCopy(window.GREENBOOK_BUNDLED);
+    if (!fresh.length) { report('No bundled data found in this copy of the app.'); return; }
+    if (!confirm('This replaces the picks in this browser with the bundled 2022–2026 history. Your later edits in this browser will be lost. Continue?')) return;
+    state.picks = fresh; ui.openEvent = null; save(); renderAll();
+    report('Restored the bundled history: ' + fresh.length + ' picks.');
   });
 
   /* ---------- card actions ---------- */
