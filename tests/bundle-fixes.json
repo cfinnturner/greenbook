@@ -1,0 +1,6 @@
+{
+  "_about": "Fixes applied to pick names when the GOLF BETS workbook is imported (by tests/build-bundle.js and, via GB.PICK_FIXES in core.js, by the in-app import). Patterns are regexes so the original text never has to be written here.",
+  "pickFixes": [
+    { "year": "2024", "tournament": "3M Open", "pattern": "^Jhonny\\s+\"[^\"]*\"\\s+Vegas$", "pick": "Jhonny Vegas" }
+  ]
+}

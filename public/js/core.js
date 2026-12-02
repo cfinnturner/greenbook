@@ -413,15 +413,36 @@
     return a;
   }
 
+  // mode 'american-auto' = a sheet DETECTED as American (auto mode). There, a bare positive
+  // number (no +, no brackets) under 1000 or with a fraction is a decimal price that slipped
+  // in (2023: 101 = 100/1 = +10000, 579.5 = +57850). Forcing 'american' keeps 126 = +126.
   function legacyOddsToAmerican(raw, mode) {
     var sm = typeof raw === 'string' && raw.match(SIGNED_ODDS);
     if (sm) return parseAmerican(sm[1].replace(/\s+/g, '')); // explicit sign = American
     var n = num(raw);
     if (n === null) return null;
+    if (mode === 'american-auto') {
+      if (n < 0) return n <= -100 ? n : null;
+      return n >= 1000 && n === Math.floor(n) ? n : decimalToAmerican(n);
+    }
     if (mode === 'american') return n < 0 ? (n <= -100 ? n : null) : (n >= 100 ? n : decimalToAmerican(n));
     // decimal
     if (n < 0) return n <= -100 ? n : null;
     return decimalToAmerican(n);
+  }
+
+  // Name fixes for the old sheets (same table as tests/bundle-fixes.json; a test keeps them equal).
+  var PICK_FIXES = [
+    { year: '2024', tournament: '3M Open', pattern: '^Jhonny\\s+"[^"]*"\\s+Vegas$', pick: 'Jhonny Vegas' }
+  ];
+  function fixPickName(name, year, tournament, fixes) {
+    for (var i = 0; i < (fixes || []).length; i++) {
+      var f = fixes[i];
+      if (f.year && String(f.year) !== String(year)) continue;
+      if (f.tournament && norm(f.tournament) !== norm(tournament)) continue;
+      if (new RegExp(f.pattern, 'i').test(String(name))) return f.pick;
+    }
+    return name;
   }
 
   function picksFromLegacy(rows, opts) {
@@ -429,7 +450,9 @@
     var year = opts.year || legacySeasonYear(rows, opts.name);
     var errors = [], picks = [];
     if (!year) { errors.push('Could not tell the season year; using ' + (opts.defaultYear || new Date().getFullYear()) + '.'); year = String(opts.defaultYear || new Date().getFullYear()); }
-    var mode = opts.oddsMode && opts.oddsMode !== 'auto' ? opts.oddsMode : detectLegacyOddsMode(rows);
+    var forced = opts.oddsMode && opts.oddsMode !== 'auto';
+    var mode = forced ? opts.oddsMode : detectLegacyOddsMode(rows);
+    var oddsMode = !forced && mode === 'american' ? 'american-auto' : mode;
     var event = '', inBlock = false;
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i] || [];
@@ -446,7 +469,7 @@
       if (/^event\s*:?$/i.test(a)) continue;
       var units = num(r[3]);
       if (units === null || units <= 0) continue; // event name rows / notes, not a bet
-      var odds = legacyOddsToAmerican(r[2], mode);
+      var odds = legacyOddsToAmerican(r[2], oddsMode);
       var resRaw = r[4], plUnits = num(resRaw);
       var result = 'pending';
       if (plUnits !== null) result = plUnits > 0 ? 'win' : plUnits < 0 ? 'loss' : 'push';
@@ -454,7 +477,8 @@
       var rawMarket = String(r[1] || '').trim();
       var market = normalizeMarket(rawMarket);
       picks.push(makePick({
-        date: year + '-01-01', tournament: event || 'Unknown event', market: market, pick: a,
+        date: year + '-01-01', tournament: event || 'Unknown event', market: market,
+        pick: fixPickName(a, year, event, opts.fixes || PICK_FIXES),
         odds: odds, units: units, result: result,
         pl: plUnits === null ? undefined : plUnits,
         notes: 'Imported from ' + year + ' sheet' + (rawMarket && rawMarket !== market ? '; bet type: ' + rawMarket : ''),
