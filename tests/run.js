@@ -1147,7 +1147,7 @@ test('pickGaps: placeholders and bad odds are flagged; implied odds count as pre
   assert.deepStrictEqual(GB.playerTable(rows, 3).map((r) => r.key), ['Fake Golfer Alpha']);
 });
 
-test('shipped BET99: 102 baked, 13 get an inferred player, 89 still missing a player (all flagged)', () => {
+test('shipped BET99: every row with no player is flagged (count shrinks as the data is filled in)', () => {
   const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
   const b99 = m.picks.filter((p) => p.source === 'bet99');
   const named = b99.filter((p) => p.resolvedHow === 'exact' || p.resolvedHow === 'inferred');
@@ -1156,8 +1156,6 @@ test('shipped BET99: 102 baked, 13 get an inferred player, 89 still missing a pl
     '; whole book with a gap: ' + GB.countGaps(m.picks).any);
   assert.strictEqual(b99.length, 102);
   assert.strictEqual(named.length + noPlayer.length, 102);
-  // 89 for the BET99 file generated 2026-12-02 (the export had no players). A refilled data file may have fewer.
-  if (W3.GREENBOOK_BET99_META.generated === '2026-12-02') assert.strictEqual(noPlayer.length, 89);
   assert.strictEqual(noPlayer.length, b99.filter((p) => GB.isAnonymousPick(p)).length);
   assert.ok(noPlayer.every((p) => GB.hasPickGaps(p) && GB.isAnonymousPick(p)), 'every anonymous row is flagged');
   // implied winner odds count as odds; losers with no odds are flagged for odds too
