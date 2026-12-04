@@ -163,10 +163,18 @@
     return '<span class="nc" title="' + esc('Recorded by ' + from + '. Check it, then Confirm, Edit or Delete.') + '">Needs confirm</span>';
   }
   function noStakePill() { return '<span class="nostake" title="No stake yet: left out of unit and P/L totals until you add units">no stake</span>'; }
-  function sourcePills(p) {
+  // Missing pick data (GB.pickGaps is the one rule): "Missing player", "Missing odds" or both.
+  function gapPill(p) {
+    var g = GB.pickGaps(p);
+    if (!g.length) return '';
+    var what = g.length === 2 ? 'the player name and the odds' : g[0] === 'player' ? 'the player name' : 'the odds';
+    return ' <span class="gap" title="' + esc('This bet has no ' + what + ' recorded. Tap it, then Edit to fill ' + (g.length === 2 ? 'them' : 'it') + ' in.') + '">' + esc(GB.gapText(g)) + '</span>';
+  }
+  // noGap: the caller shows gapPill on its own line (pick cards, whose event line is cut off when long).
+  function sourcePills(p, noGap) {
     if (!p) return '';
     var extra = (p.needsConfirm ? ' ' + ncPill(p) : '') + (GB.hasNoStake(p) ? ' ' + noStakePill() : '');
-    return basePills(p) + extra;
+    return basePills(p) + (noGap ? '' : gapPill(p)) + extra;
   }
   function basePills(p) {
     if (p.source === 'bet99') return ' ' + b99Pill() + (p.inferred || p.resolvedHow ? ' ' + inferredPill() : '');
@@ -176,12 +184,20 @@
     return '';
   }
   function oddsText(p) {
-    if (p && p.oddsSource === 'implied' && p.impliedDecimal) return Number(p.impliedDecimal).toFixed(2) + ' implied';
     return GB.formatOdds(p.odds, view()) || '–';
   }
-  function marketText(p) {
-    return (p && p.marketLabel) ? p.marketLabel : (p && p.market) || '';
+  // Odds as HTML: implied odds (BET99 winners: payout / stake) get a small "implied" label.
+  function oddsHtml(p) {
+    return esc(oddsText(p)) + (GB.oddsAreImplied(p) ? ' <span class="implied" title="Not the listed price: worked out from payout ÷ stake">implied</span>' : '');
   }
+  // A row with no player whose market is the "Other" catch-all shows "Unknown", not a fake market choice.
+  // The stored value is unchanged. long = show marketLabel when there is one (event tables).
+  function marketText(p, long) {
+    if (!p) return '';
+    if (p.market === 'Other' && GB.pickGaps(p).indexOf('player') >= 0) return 'Unknown';
+    return long && p.marketLabel ? p.marketLabel : p.market || '';
+  }
+  function pickName(p) { return p.pick || 'No player yet'; }
   function tourTag(t) { return '<span class="ttag t-' + esc(GB.normName(t).replace(/ /g, '-')) + '">' + esc(t) + '</span>'; }
   function finishText(p) {
     if (p.finish !== undefined && p.finish !== null && p.finish !== '') return String(p.finish);
@@ -278,10 +294,11 @@
     return '<article class="pcard ' + st + (p.needsConfirm ? ' needs-confirm' : '') + '"><button type="button" data-id="' + esc(p.id) + '">' +
       shot(p) +
       '<div class="pc-main">' +
-        '<div class="pc-bar"><span class="pc-name">' + esc(p.pick) + '</span><span class="pc-tag">' + esc(p.market) + '</span></div>' +
-        '<div class="pc-event">' + esc(p.tournament) + sourcePills(p) + '</div>' +
+        '<div class="pc-bar"><span class="pc-name">' + esc(pickName(p)) + '</span><span class="pc-tag">' + esc(marketText(p)) + '</span></div>' +
+        '<div class="pc-event">' + esc(p.tournament) + sourcePills(p, true) + '</div>' +
+        (GB.hasPickGaps(p) ? '<div class="pc-gap">' + gapPill(p) + '</div>' : '') +
         '<dl class="pc-stats">' +
-          '<div><dt>Odds</dt><dd>' + esc(oddsText(p)) + '</dd></div>' +
+          '<div><dt>Odds</dt><dd>' + oddsHtml(p) + '</dd></div>' +
           '<div><dt>Stake</dt><dd>' + esc(GB.fmtUnits(p.units)) + '</dd></div>' +
           '<div><dt>Finish</dt><dd>' + esc(finishText(p)) + '</dd></div>' +
           (sgText(p) ? '<div><dt>SG</dt><dd>' + esc(sgText(p)) + '</dd></div>' : '') +
@@ -339,8 +356,23 @@
       if (ui.filter === 'pending' && p.result !== 'pending') return false;
       if (ui.filter === 'settled' && p.result === 'pending') return false;
       if (ui.filter === 'confirm' && !p.needsConfirm) return false;
+      if (ui.filter === 'gaps' && !GB.hasPickGaps(p)) return false;
       return !q || GB.norm(p.pick + ' ' + p.tournament + ' ' + p.market).indexOf(q) >= 0;
     });
+  }
+  function setFilter(f) {
+    ui.filter = f; ui.limit = 100;
+    $$('.chip').forEach(function (x) { x.setAttribute('aria-pressed', String(x.dataset.filter === f)); });
+    renderPicks();
+  }
+  // "N bets are missing player or odds." above the Picks list, only when N > 0.
+  function renderGapBanner() {
+    var el = $('#gap-banner');
+    if (!el) return;
+    var n = GB.countGaps(scoped()).any;
+    el.hidden = !n || ui.filter === 'gaps';
+    if (n) el.innerHTML = '<span>' + n + ' bet' + (n === 1 ? ' is' : 's are') + ' missing player or odds. Filter to see them.</span>' +
+      '<button type="button" class="btn btn-sm" id="btn-show-gaps">Show them</button>';
   }
   function resultText(p) {
     if (p.result === 'pending') return '<span class="tag pending">Pending</span>';
@@ -352,13 +384,14 @@
     var shown = list.slice(0, ui.limit);
     $('#pick-list').innerHTML = shown.map(function (p) {
       return '<li><button type="button" data-id="' + esc(p.id) + '">' + avatars(p, 36) +
-        '<span class="p-name">' + esc(p.pick) + sourcePills(p) + '</span>' +
-        '<span class="p-odds">' + esc(oddsText(p)) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
-        '<span class="p-meta">' + esc(p.market) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + (finishBits(p) ? ' · ' + esc(finishBits(p)) : '') + '</span>' +
+        '<span class="p-name">' + esc(pickName(p)) + sourcePills(p) + '</span>' +
+        '<span class="p-odds">' + oddsHtml(p) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
+        '<span class="p-meta">' + esc(marketText(p)) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + (finishBits(p) ? ' · ' + esc(finishBits(p)) : '') + '</span>' +
         '<span class="p-res">' + resultText(p) + '</span></button>' + confirmActions(p, 'row-acts') + '</li>';
     }).join('');
     $('#picks-empty').hidden = scoped().length > 0;
     $('#btn-more').hidden = list.length <= ui.limit;
+    renderGapBanner();
   }
 
   /* ---------- events ---------- */
@@ -373,9 +406,9 @@
           byOrder(e.picks).map(function (p) {
             var pl = GB.pickProfit(p);
             var link = safeUrl(p.link);
-            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(p.pick) + '</a>' : esc(p.pick);
+            var name = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(pickName(p)) + '</a>' : esc(pickName(p));
             return '<tr><td class="who">' + avatars(p, 24) + name + sourcePills(p) +
-        '</td><td>' + esc(marketText(p)) + '</td><td class="n">' + esc(oddsText(p)) + '</td><td class="n">' + esc(GB.fmtUnits(p.units)) +
+        '</td><td>' + esc(marketText(p, true)) + '</td><td class="n">' + oddsHtml(p) + '</td><td class="n">' + esc(GB.fmtUnits(p.units)) +
               '</td><td>' + esc(p.finish || '–') + '</td><td>' + esc(p.sg !== undefined && p.sg !== null ? GB.formatSg(p.sg) : '–') +
               '</td><td><span class="tag ' + p.result + '">' + p.result + '</span></td><td class="n ' + cls(pl) + '">' + (p.result === 'pending' ? '–' : units(pl, true)) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
@@ -475,12 +508,15 @@
     statTable('t-bottom', 'Player', players.filter(function (r) { return r.summary.profit < 0; }).sort(function (a, b) { return a.summary.profit - b.summary.profit; }).slice(0, 15));
     var nExact = picks.filter(function (x) { return x.resolvedHow === 'exact'; }).length;
     var nInf = picks.filter(function (x) { return x.resolvedHow === 'inferred'; }).length;
-    var nUnknown = picks.filter(function (x) { return GB.isAnonymousPick(x); }).length;
+    var gapCount = GB.countGaps(picks);
+    var nNoPlayer99 = picks.filter(function (x) { return x.source === 'bet99' && GB.pickGaps(x).indexOf('player') >= 0; }).length;
     var note = $('#stats-players-note');
     if (note) {
       var bits = [];
       if (nExact || nInf) bits.push((nExact + nInf) + ' BET99 bet' + ((nExact + nInf) === 1 ? ' was' : 's were') + ' given an inferred player name from an unambiguous X-card match (' + nExact + ' exact, ' + nInf + ' close).');
-      if (nUnknown) bits.push(nUnknown + ' BET99 bet' + (nUnknown === 1 ? '' : 's') + ' still have no player name and are left out of this table so they do not show up as a fake player.');
+      if (gapCount.player) bits.push(gapCount.player + ' bet' + (gapCount.player === 1 ? ' is' : 's are') + ' missing a player' +
+        (nNoPlayer99 ? ' (' + nNoPlayer99 + ' of them BET99)' : '') + ' and left out of this table so they do not show up as a fake player. ' +
+        'Filter Picks by "Missing pick data" to fill them in.');
       note.hidden = !bits.length;
       note.textContent = bits.join(' ');
     }
@@ -646,10 +682,11 @@
         }
         if (r.status === 401) { net.error = 'Write key rejected. Paste the right key below.'; return; }
         if (r.status === 503) { net.error = 'Writes are turned off on the server (GREENBOOK_WRITE_KEY is not set in Netlify).'; return; }
-        if (r.status === 409 || r.status === 429 || r.status >= 500) { net.error = 'Server busy; changes will be sent later.'; return; }
+        var stillMissing = r.status === 409 && r.data && r.data.error === 'still_missing'; // never accepted as sent
+        if (!stillMissing && (r.status === 409 || r.status === 429 || r.status >= 500)) { net.error = 'Server busy; changes will be sent later.'; return; }
         // 400 / 404 / 413: this change can never be accepted. Drop it so the queue keeps moving.
         sync.queue.shift(); saveSync();
-        net.error = 'One change was not accepted by the server: ' + ((r.data && r.data.error) || ('HTTP ' + r.status)) + '. It is still saved in this browser.';
+        net.error = 'One change was not accepted by the server: ' + ((r.data && (r.data.message || r.data.error)) || ('HTTP ' + r.status)) + '. It is still saved in this browser.';
         return next();
       }, function () { net.reachable = false; });
     }
@@ -709,7 +746,9 @@
     f.date.value = p ? (p.date || '') : (preset && preset.date) || today;
     f.tournament.value = p ? p.tournament : (preset && preset.tournament) || (last ? last.tournament : '');
     f.market.value = p ? p.market : 'Outright';
-    f.pick.value = p ? p.pick : '';
+    // A placeholder like "BET99 bet" is not shown as if it were a name; leaving the box empty keeps it.
+    f.pick.value = p && !GB.isMissingPlayer(p.pick) ? p.pick : '';
+    f.pick.placeholder = p && GB.isMissingPlayer(p.pick) ? 'Not recorded yet: type the player' : '';
     f.odds.value = p ? GB.formatAmerican(p.odds) : '';
     f.units.value = p ? (p.units === null ? '' : p.units) : 1;
     f.book.value = p ? p.book : '';
@@ -723,15 +762,36 @@
       msg.push('Profit comes from ' + src + ' (' + units(p.pl, true) + '). Changing the result here switches it to the odds maths.');
     }
     if (p && p.source === 'x-estimate') msg.push('This is an X-card estimate; saving an edit turns it into your own pick.');
-    if (p && p.source === 'bet99') msg.push('This is a real BET99 bet. The export had no player name. Winner odds are implied from the payout. Saving an edit turns it into your own pick.');
+    if (p && p.source === 'bet99') msg.push('This is a real BET99 bet. The BET99 export had no player or odds (a winner\'s odds are implied from the payout). Fill them in from your BET99 bet history. Saving an edit turns it into your own pick.');
     if (p && p.source === 'betonline') msg.push('This is a real BetOnline bet. Saving an edit turns it into your own pick.');
     if (p && p.source === 'sports-interaction') msg.push('This is a real Sports Interaction bet' + (p.freeBet ? ' (free bet: the stake did not cost cash)' : '') + '. Saving an edit turns it into your own pick.');
     if (p && p.needsConfirm) msg.push('Recorded by ' + ((p.sources || []).filter(function (s) { return s !== 'app'; }).join(' and ') || 'a bot') + '. Check it, then press Save & confirm.');
     if (p && GB.hasNoStake(p)) msg.push('No stake yet: this bet stays out of unit and P/L totals until you add units.');
     note.hidden = !msg.length; note.textContent = msg.join(' ');
+    ui.editingPick = p || null;
+    renderGapNote();
     dlg.showModal();
-    setTimeout(function () { (p ? f.result : f.pick).focus(); }, 0);
+    setTimeout(function () { (p && !GB.hasPickGaps(p) ? f.result : f.pick).focus(); }, 0);
   }
+
+  // What the dialog would save is still missing (same rule as the list pills: GB.pickGaps).
+  function formGaps() {
+    var f = form.elements, cur = ui.editingPick;
+    var name = f.pick.value.trim() || (cur && GB.isMissingPlayer(cur.pick) ? cur.pick : '');
+    var oddsTxt = f.odds.value.trim();
+    var odds = oddsTxt ? GB.parseAmerican(oddsTxt) : null;
+    return GB.pickGaps({ pick: name, odds: odds });
+  }
+  function renderGapNote() {
+    var el = $('#gap-note'), g = formGaps();
+    if (!el) return;
+    el.hidden = !g.length;
+    el.textContent = g.length ? 'Still missing: ' + (g.length === 2 ? 'the player and the odds' : g[0] === 'player' ? 'the player' : 'the odds') +
+      '. You can save now; the bet stays flagged "' + GB.gapText(g) + '" until you fill ' + (g.length === 2 ? 'them' : 'it') + ' in.' +
+      (g.indexOf('player') >= 0 && writeKey() ? ' It stays in this browser and is sent to the overlay once it has a player.' : '') : '';
+  }
+  form.elements.pick.addEventListener('input', renderGapNote);
+  form.elements.odds.addEventListener('input', renderGapNote);
 
   // Longshots default to 0.5u when units were left at 1 and odds are +5000 or longer.
   form.elements.odds.addEventListener('change', function () {
@@ -747,21 +807,27 @@
     var cur = ui.editing ? pickById(ui.editing) : null;
     // A bot row with no stake may be saved with Units left blank (it stays out of totals).
     var keepNoStake = !f.units.value.trim() && cur && cur.units === null && !confirmIt;
+    // Player and odds may be left blank (Finn might not know yet): the row is saved and stays
+    // flagged "Missing ..." until they are filled in. Confirming needs them.
+    var gaps = formGaps();
     if (!f.tournament.value.trim()) err = 'Add the tournament.';
-    else if (!f.pick.value.trim()) err = 'Add the pick (player).';
-    else if (odds === null) err = 'Odds taken must be American, like +2000 or -118.';
+    else if (f.odds.value.trim() && odds === null) err = 'Odds taken must be American, like +2000 or -118 (or leave them blank for now).';
+    else if (confirmIt && gaps.length) err = 'Add ' + (gaps.length === 2 ? 'the player and the odds' : gaps[0] === 'player' ? 'the player' : 'the odds') + ', then press Save & confirm.';
     else if (f.closing.value.trim() && closing === null) err = 'Closing odds must be American, like +1600 or -125.';
     else if (!keepNoStake && !(u > 0)) err = confirmIt && !f.units.value.trim() ? 'Add the units, then press Save & confirm.' : 'Units must be more than 0.';
     else if (f.link.value.trim() && !safeUrl(f.link.value.trim())) err = 'Link must start with http:// or https://';
     if (err) { $('#form-error').textContent = err; return; }
     if (keepNoStake) u = null;
-    var data = { date: f.date.value, tournament: f.tournament.value, market: f.market.value, pick: f.pick.value, odds: odds,
+    // Empty box on a row whose pick was a placeholder ("BET99 bet") keeps the stored value as it was.
+    var pickVal = f.pick.value.trim() || (cur && GB.isMissingPlayer(cur.pick) ? cur.pick : '');
+    var data = { date: f.date.value, tournament: f.tournament.value, market: f.market.value, pick: pickVal, odds: odds,
       units: u, book: f.book.value, link: f.link.value, result: f.result.value, closing: closing, notes: f.notes.value };
     var p;
     if (ui.editing) {
       p = cur;
       if (p) {
         if (typeof p.pl === 'number' && (p.result !== data.result || p.odds !== odds || p.units !== u)) delete p.pl;
+        if (p.oddsSource === 'implied' && p.odds !== odds) { delete p.oddsSource; delete p.impliedDecimal; } // real price typed in
         Object.keys(data).forEach(function (k) { p[k] = k === 'tournament' || k === 'pick' || k === 'book' || k === 'link' || k === 'notes' ? String(data[k]).trim() : data[k]; });
         // An edited estimate becomes the user's own pick (kept on reload, counted even with estimates off).
         if (p.source === 'x-estimate') { p.source = 'edited-estimate'; p.fromEstimate = p.id; p.id = 'u' + p.id; }
@@ -773,11 +839,18 @@
       state.picks.push(p);
     }
     if (p) {
+      var g = GB.pickGaps(p);
+      if (g.length) p.gaps = g; else delete p.gaps;
       markEdited(p.id);
-      if (confirmIt) pushChange({ action: 'confirm', id: p.id, source: 'app', bet: toBet(p) }, p.id);
-      else pushChange({ source: 'app', bet: toBet(p) }, p.id);
+      // The overlay refuses a bet with no player (player_required), so such a row stays local until it has one.
+      if (g.indexOf('player') < 0) pushChange(confirmBody(p, confirmIt), p.id);
     }
     save(); dlg.close(); renderAll();
+  }
+  // Confirm a row the server knows (overlay row) with action confirm; a local row (e.g. an import) is just saved.
+  function confirmBody(p, confirmIt, withBet) {
+    if (confirmIt && p.overlay) return withBet === false ? { action: 'confirm', id: p.id, source: 'app' } : { action: 'confirm', id: p.id, source: 'app', bet: toBet(p) };
+    return { source: 'app', bet: toBet(p) };
   }
   form.addEventListener('submit', function (ev) { ev.preventDefault(); savePick(false); });
   $('#btn-confirm').addEventListener('click', function () { savePick(true); });
@@ -799,6 +872,12 @@
   }
   // Quick Confirm on a card: needs units first (a no-stake bet opens the dialog instead).
   function confirmPick(p) {
+    var g = GB.pickGaps(p);
+    if (g.length) {
+      openPick(p);
+      $('#form-error').textContent = 'Add ' + (g.length === 2 ? 'the player and the odds' : g[0] === 'player' ? 'the player' : 'the odds') + ', then press Save & confirm.';
+      return;
+    }
     if (GB.hasNoStake(p)) {
       openPick(p);
       $('#form-error').textContent = 'Add the units, then press Save & confirm.';
@@ -806,7 +885,7 @@
     }
     p.needsConfirm = false; p.confirmedAt = nowIso();
     markEdited(p.id);
-    pushChange({ action: 'confirm', id: p.id, source: 'app' }, p.id);
+    pushChange(confirmBody(p, true, false), p.id);
     save(); renderAll();
   }
   // Confirm / Edit / Delete buttons on Week cards and Picks rows. Returns true when handled.
@@ -833,6 +912,8 @@
         if (!GB.looksLikeLegacy(sh.rows)) { batches.push({ name: sh.name, skipped: true }); return; }
         var res = GB.picksFromLegacy(sh.rows, { name: sh.name, year: /^\d{4}$/.test(sh.name) ? sh.name : null, oddsMode: oddsMode });
         res.format = 'sheet ' + sh.name + ' (odds read as ' + res.oddsMode + ')';
+        res.columns = { pick: 'Player', odds: 'Odds' };
+        res.gaps = GB.flagImportGaps(res.picks); // same check as text imports (GB.importText)
         batches.push(res);
       });
     } else {
@@ -846,11 +927,15 @@
       // being added a second time.
       var mi = OV ? OV.matchImports(state.picks, b.picks) : { remaining: b.picks, matched: [] };
       mi.matched.forEach(function (p) { markEdited(p.id); pushChange({ source: 'app', bet: toBet(p) }, p.id); });
-      var m = GB.mergePicks(state.picks, mi.remaining);
+      // Book rows already in the book (e.g. a BET99 export that overlaps the baked BET99 bets) are not
+      // added twice. Existing rows are left exactly as they are.
+      var same = GB.matchExistingBookRows(state.picks, mi.remaining);
+      var m = GB.mergePicks(state.picks, same.remaining);
       state.picks = m.picks;
-      totals.added += m.added; totals.updated += m.updated; totals.unchanged += m.unchanged; totals.matched += mi.matched.length;
-      lines.push(esc(b.format) + ': ' + b.picks.length + ' rows → ' + m.added + ' new, ' + m.updated + ' updated, ' + m.unchanged + ' already here' +
+      totals.added += m.added; totals.updated += m.updated; totals.unchanged += m.unchanged + same.already.length; totals.matched += mi.matched.length;
+      lines.push(esc(b.format) + ': ' + b.picks.length + ' rows → ' + m.added + ' new, ' + m.updated + ' updated, ' + (m.unchanged + same.already.length) + ' already here' +
         (mi.matched.length ? ', ' + mi.matched.length + ' matched a bot-recorded bet (not counted twice)' : '') + '.');
+      GB.importSummary(b).forEach(function (s) { lines.push(esc(s)); });
       errors = errors.concat(b.errors || []);
     });
     save(); renderAll();
@@ -939,11 +1024,10 @@
     save(); renderAll();
   });
   $$('.chip').forEach(function (c) {
-    c.addEventListener('click', function () {
-      ui.filter = c.dataset.filter; ui.limit = 100;
-      $$('.chip').forEach(function (x) { x.setAttribute('aria-pressed', String(x === c)); });
-      renderPicks();
-    });
+    c.addEventListener('click', function () { setFilter(c.dataset.filter); });
+  });
+  $('#gap-banner').addEventListener('click', function (e) {
+    if (e.target.closest('#btn-show-gaps')) setFilter('gaps');
   });
   $('#pick-search').addEventListener('input', function (e) { ui.search = e.target.value; ui.limit = 100; renderPicks(); });
   $('#btn-more').addEventListener('click', function () { ui.limit += 200; renderPicks(); });

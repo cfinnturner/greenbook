@@ -103,6 +103,16 @@ code { font-size: .92em; background: var(--hi); padding: 0 4px; border-radius: 3
   padding: 0 6px; border-radius: 999px; cursor: help; white-space: nowrap; }
 .nc { background: #F3E3B5; border: 1px solid #8A6E1F; color: #5E4A12; }
 .nostake { border: 1px dashed var(--slate); color: var(--slate); }
+/* missing pick data: "Missing player" / "Missing odds" (same pill family as Needs confirm) */
+.gap { display: inline-block; vertical-align: 1px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.2;
+  padding: 0 6px; border-radius: 999px; cursor: help; white-space: nowrap;
+  background: #F6DEDC; border: 1px solid var(--crimson); color: #7A2222; }
+.implied { display: inline-block; vertical-align: 1px; font-size: 9.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.2;
+  padding: 0 4px; border: 1px dotted var(--slate); color: var(--slate); border-radius: 999px; cursor: help; white-space: nowrap; }
+.gap-banner { border-left-color: var(--crimson); }
+.banner[hidden] { display: none; }
+.pc-gap { padding: 4px 10px 0; }
+.gap-note { margin: 8px 0 0; padding: 8px 10px; font-size: 13px; background: #F6DEDC; border-left: 3px solid var(--crimson); color: #5E1A1A; }
 .inferred { display: inline-block; vertical-align: 1px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.2;
   padding: 0 6px; border: 1px dashed var(--sage-ink); color: var(--sage-ink); border-radius: 999px; cursor: help; white-space: nowrap; }
 

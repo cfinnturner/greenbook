@@ -159,7 +159,8 @@ Other; for other sports the market text is kept as written, up to 120 characters
 (USD or CAD; filled from the book when known), `book`, `result` (pending, win, loss, push, void),
 `note`, `link` (https only), `sourceUrl` (the post the bet came from, such as an X post: an http or
 https address, up to 500 characters), `closing` (American). Set by the server: `week`, `sources`,
-`needsConfirm` (true for bot rows), `confirmedAt`, `deleted`, `matchedImport`, `createdAt`,
+`needsConfirm` (true for bot rows, and always true while `gaps` is not empty), `gaps` (what is
+missing: `"player"`, `"odds"`), `confirmedAt`, `deleted`, `matchedImport`, `createdAt`,
 `updatedAt`. The app also uses `replaces` (the id of a baked row it edited) and `pl`.
 
 **Odds** are stored as whole-number American odds. Send exactly one of:
@@ -170,9 +171,22 @@ https address, up to 500 characters), `closing` (American). Set by the server: `
   the last two digits are the cents, so `"301"` = 3.01 = **+201** and `"5101"` = 51.01 = +5001.
   With a dot (`"3.01"`) it is plain decimal; with a sign (`"+5000"`) it is American.
 
-A new bet needs event and odds, plus `player` for golf or `market` for other sports (the market can
+A new bet needs `event`, plus `player` for golf or `market` for other sports (the market can
 name the player, as in the NFL example). A short delay is possible if two writes land at the same
 moment; the function retries a conflicting write a few times.
+
+**Player and odds rules** (the same rule the app uses to show "Missing player" / "Missing odds"):
+
+- A golf bet with no player, or a placeholder (`"BET99 bet"`, `"Unknown"`, `"TBD"`, `"N/A"`, `"-"`,
+  empty) is refused: `400 {"error":"player_required","message":"..."}`.
+- Odds that can't be read (like `"abc"`) are refused: `400 {"error":"odds_invalid", ...}`.
+- A bet with **no odds** is kept (so it is never lost), but it is always saved with
+  `needsConfirm: true` and `gaps: ["odds"]`, even if the caller sends `needsConfirm: false`. The answer
+  carries `"warnings": ["bet 1: odds missing ..."]`.
+- An update never blanks out a player or odds the bet already has: empty odds are ignored, and an
+  empty or placeholder player is refused (`400 player_required`).
+- `confirm` is refused with `409 {"error":"still_missing", ...}` while the bet still has no player
+  or odds (after any `bet` fields sent with the confirm). Send the odds in the same call to confirm.
 
 **Bettor and sport.** Rows with no `bettor` count as Finn's and rows with no `sport` count as golf
 (older rows get these filled in when read). Both are part of the "same bet" check: the full check is week,
@@ -211,8 +225,17 @@ Open the **Data** tab, press **Choose file…** and pick a file. GreenBook under
    as CSV and import that. Import the `.xlsx` **or** the CSVs, not both: the CSV shows rounded
    numbers, so a few bets may not match and could appear twice.
 
+4. **Other sportsbook CSVs** with an event or tournament column. The player is read from the first
+   column found of: Pick, Player, Selection, Runner, Description detail, Bet. The odds are read from:
+   Odds taken, Odds, American Odds, Price, Decimal Odds, Line (American or decimal).
+5. **A BET99 transaction export** (ID, Description, Game Provider, Stake Time, Settlement Time, Stake,
+   Payout, Status). It has no player or odds, so every row is imported flagged (see below). The ID
+   column is never read or stored.
+
 Importing the same file again does not create duplicates. If a pick now has a result or closing
-odds, it is updated instead.
+odds, it is updated instead. A row with no player or no odds is still imported (never dropped, and
+never given a made-up name). It is marked **Needs confirm** plus **Missing player** / **Missing odds**,
+and the import report says how many rows need a player and how many need odds, and which columns it read.
 
 ### How the old spreadsheet is read
 
@@ -259,6 +282,30 @@ on the X card are added. Bets already in the 2022–2026 sheet are not imported 
 
 Delete a data file and its script tag in `public/index.html` to remove that book. The app guards
 missing globals so a deleted file does not break the page.
+
+### Why some BET99 bets have no player
+
+The BET99 transaction export only has these columns: **ID, Description, Game Provider, Stake Time,
+Settlement Time, Stake, Payout, Status**. Description is just the event or match name. There is no
+player, market or odds column, so the player and odds were never in the file. Winners get an
+**implied** price (payout ÷ stake). Losses and pending bets have no odds at all. Of the 102 bundled
+BET99 bets, 13 get a player name from an unambiguous X-card match (marked *inferred*); the other 89
+still have no player. They are kept out of the player table and are not shown as a real "Other" market
+(the app shows *Unknown*).
+
+How it is kept from happening again:
+
+- **One rule.** `GB.pickGaps(p)` in `public/js/core.js` says what a bet is missing (`player`, `odds`).
+  The app, the importer and `/api/bets` all use it.
+- **In the app**, a bet with gaps shows **Missing player**, **Missing odds** or **Missing player + odds**.
+  The Picks tab has a **Missing pick data** filter and a count banner. In the Edit dialog you can save
+  with the player or odds blank (you may not know them yet), but the bet stays flagged, and
+  **Save & confirm** needs both. Implied odds show a small *implied* label.
+- **Imports** keep every row, flag the ones with gaps and say so in the report. A BET99 transaction
+  export gets a plain warning that it has no player or odds. Use the BET99 bet slip / bet history
+  page for the selections.
+- **Bots** (`/api/bets`) can't record a golf bet without a real player name. A bet with no odds is
+  kept but stays *Needs confirm* until the odds are added (see "Player and odds rules" above).
 
 
 ## How the numbers work

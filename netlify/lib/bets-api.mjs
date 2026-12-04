@@ -11,6 +11,13 @@
 //   DELETE /api/bets?id=...            needs the key; same as action "delete".
 //
 // Writes are all-or-nothing: if any bet in a request is invalid, nothing is saved (400).
+// Missing pick data (same rule as the app, GB.pickGaps):
+//   - golf player missing or a placeholder ("BET99 bet", "Unknown", "TBD", "N/A", "-"): 400 player_required
+//   - odds that cannot be read ("abc"): 400 odds_invalid
+//   - odds missing: saved, but forced to needsConfirm: true with gaps: ['odds'] (a caller cannot send
+//     needsConfirm: false to skip it) and the response carries a `warnings` array
+//   - an update never blanks an existing player or odds (empty odds are ignored; an empty/placeholder player is 400)
+//   - confirm while the row still has gaps (after the optional "bet" edits): 409 still_missing
 // Each bet carries `bettor` (default "Finn") and `sport` (default "golf"), plus an optional
 // `sourceUrl`; see public/js/overlay.js. The document is { version, updatedAt, bettors: {}, bets }.
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -69,7 +76,7 @@ function listOf(body) {
 function runAction(doc, body, now) {
   const action = body.action || 'upsert';
   const defaultSource = body.source || 'bot-chat';
-  const results = [];
+  const results = [], warnings = [];
   if (action === 'upsert') {
     const bets = listOf(body);
     if (!bets || !bets.length) return { error: 'send "bet": {...} or "bets": [...]' };
@@ -77,11 +84,14 @@ function runAction(doc, body, now) {
     for (let i = 0; i < bets.length; i++) {
       const b = bets[i] || {};
       const src = typeof b === 'object' && b.source ? b.source : defaultSource;
-      const r = OV.upsert(doc, b, src, now);
-      if (r.error) return { error: 'bet ' + (i + 1) + ': ' + r.error };
+      // Missing odds: the bet is kept (never lost) but forced to needsConfirm with gaps ['odds'].
+      // A placeholder or missing player is refused (player_required); unreadable odds too (odds_invalid).
+      const r = OV.upsert(doc, b, src, now, { allowMissingOdds: true });
+      if (r.error) return { error: 'bet ' + (i + 1) + ': ' + r.error, code: r.code };
       results.push({ id: r.row.id, status: r.status });
+      (r.warnings || []).forEach((w) => warnings.push('bet ' + (i + 1) + ': ' + w));
     }
-    return { results };
+    return { results, warnings };
   }
   const ids = Array.isArray(body.ids) ? body.ids : body.id !== undefined ? [body.id] : [];
   if (!ids.length || ids.length > OV.LIMITS.betsPerRequest || ids.some((id) => typeof id !== 'string' || id.length > 64)) {
@@ -90,10 +100,10 @@ function runAction(doc, body, now) {
   const src = body.source || 'app';
   for (const id of ids) {
     const r = action === 'confirm' ? OV.confirm(doc, id, body.bet || null, src, now) : OV.remove(doc, id, body.bet || null, src, now);
-    if (r.error) return { error: r.error, status: r.notFound ? 404 : 400 };
+    if (r.error) return { error: r.error, code: r.code, status: r.notFound ? 404 : r.status || 400 };
     results.push({ id: r.row.id, status: r.status });
   }
-  return { results };
+  return { results, warnings };
 }
 
 // opts: { store, getWriteKey: () => string, now?: () => ISO string }
@@ -134,6 +144,9 @@ export async function handle(req, opts) {
     if (!r.error) r.bets = r.results.map((x) => doc.bets.find((b) => b.id === x.id));
     return r;
   });
-  if (out.error) return json(out.status || 400, { error: out.error });
-  return json(200, { ok: true, results: out.results, bets: out.bets });
+  // Coded errors: { error: 'player_required' | 'odds_invalid' | 'still_missing', message }.
+  if (out.error) return json(out.status || 400, out.code ? { error: out.code, message: out.error } : { error: out.error });
+  const ok = { ok: true, results: out.results, bets: out.bets };
+  if (out.warnings && out.warnings.length) ok.warnings = out.warnings;
+  return json(200, ok);
 }

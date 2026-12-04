@@ -141,9 +141,19 @@
   // (so an update only touches those). `opts.requireCore` = a new bet: event and odds required,
   // plus player for golf, or market for other sports (an NFL prop's market can name the player).
   // `opts.sport` = the existing row's sport when updating by id.
+  // Missing-data rule (same as the app, GB.pickGaps): golf rows need a real player and odds; other
+  // sports need odds (their market names the selection). Returns a subset of ['player', 'odds'].
+  function rowGaps(r) {
+    var g = [];
+    if (sportKey(r) === DEFAULT_SPORT && GB.isMissingPlayer(r.player)) g.push('player');
+    if (GB.oddsValue(r.odds) === null) g.push('odds');
+    return g;
+  }
+  var PLAYER_MSG = 'player is required: send the real player name (not "BET99 bet", "Unknown", "TBD", "N/A", "-" or empty)';
+
   function sanitize(b, opts) {
     opts = opts || {};
-    var errs = [], f = {}, present = {};
+    var errs = [], f = {}, present = {}, code = null;
     if (!b || typeof b !== 'object' || Array.isArray(b)) return { fields: f, errors: ['bet must be an object'], present: present };
     var has = function (k) { return Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined; };
     if (has('id')) {
@@ -178,7 +188,7 @@
     }
     if (hasOddsInput(b)) {
       var o = normalizeOdds(b);
-      if (o === null) errs.push('odds not understood (use odds for American, oddsDecimal for 3.01, oddsRaw for X-card "301")');
+      if (o === null) { errs.push('odds not understood (use odds for American, oddsDecimal for 3.01, oddsRaw for X-card "301")'); code = code || 'odds_invalid'; }
       else { f.odds = o; present.odds = 1; }
     } else if (has('odds') && b.odds === null) { f.odds = null; present.odds = 1; }
     if (has('closing')) {
@@ -207,12 +217,14 @@
     }
     if (has('needsConfirm')) { f.needsConfirm = !!b.needsConfirm; present.needsConfirm = 1; }
     if (has('matchedImport')) { f.matchedImport = !!b.matchedImport; present.matchedImport = 1; }
+    // A placeholder name ("BET99 bet", "Unknown", "TBD", "N/A", "-") counts as no player (GB.isMissingPlayer).
+    var noPlayer = golf && present.player && GB.isMissingPlayer(f.player);
     if (present.event && !f.event && !opts.requireCore) errs.push('event cannot be blank');
-    if (golf && present.player && !f.player && !opts.requireCore) errs.push('player cannot be blank');
+    if (noPlayer && !opts.requireCore) { errs.push(f.player ? PLAYER_MSG : 'player cannot be blank'); code = code || 'player_required'; }
     if (!golf && present.market && !f.market && !opts.requireCore) errs.push('market cannot be blank');
     if (opts.requireCore) {
       if (!f.event) errs.push('event is required');
-      if (golf && !f.player) errs.push('player is required');
+      if (golf && (!f.player || noPlayer)) { errs.push(PLAYER_MSG); code = code || 'player_required'; }
       if (!golf && !f.market) errs.push('market is required (it can name the player, e.g. "Example Player over 49.5 rec yds")');
       if ((f.odds === undefined || f.odds === null) && !opts.oddsOptional) errs.push('odds are required (odds, oddsDecimal or oddsRaw)');
     }
@@ -224,7 +236,7 @@
       var cur = currencyFor(f.book);
       if (cur) { f.currency = cur; present.currency = 1; }
     }
-    return { fields: f, errors: errs, present: present };
+    return { fields: f, errors: errs, present: present, code: code };
   }
 
   /* ---------- overlay document ---------- */
@@ -268,6 +280,8 @@
         return;
       }
       if (k === 'matchedImport') { if (f.matchedImport) row.matchedImport = true; else if (overwrite) row.matchedImport = false; return; }
+      // An update can never blank out a player or odds that the row already has.
+      if ((k === 'player' || k === 'odds') && blank(f[k])) return;
       if (overwrite ? f[k] !== undefined : blank(row[k]) && !blank(f[k])) row[k] = f[k];
     });
     if (!row.date) row.date = row.createdAt.slice(0, 10);
@@ -300,18 +314,36 @@
     return null;
   }
 
-  // Add or update one bet in the overlay doc (mutates doc). Returns { status, row } or { error }.
+  // Record what is missing on a row. A row with gaps always needs confirm, whatever the caller sent.
+  // Returns warnings for the API response.
+  function markGaps(row) {
+    row.gaps = rowGaps(row);
+    if (row.gaps.length && !row.deleted) row.needsConfirm = true;
+    return row.gaps.indexOf('odds') >= 0
+      ? ['odds missing for "' + (row.player || row.market || row.event) + '": saved with needsConfirm until odds are added (send odds, oddsDecimal or oddsRaw)']
+      : [];
+  }
+  function withWarnings(out, row) {
+    var w = markGaps(row);
+    if (w.length) out.warnings = w;
+    return out;
+  }
+
+  // Add or update one bet in the overlay doc (mutates doc). Returns { status, row [, warnings] } or { error [, code] }.
+  // opts.allowMissingOdds (the /api/bets function sets it): a new bet with no odds is kept, not
+  // refused, but it is forced to needsConfirm with gaps ['odds'] and a warning is returned.
   //   - same id already there: update it. Finn ("app") overwrites; a bot overwrites only rows that
   //     are still unconfirmed, otherwise it can just fill blanks.
   //   - else same dedupe key (week + sport + bettor + event + player + market + odds): merge into that row, union
   //     the sources, fill blanks only (never overwrite confirmed values). A deleted row stays
   //     deleted unless Finn re-adds it from the app.
   //   - else a new row. Bot rows start as needsConfirm; app rows do not.
-  function upsert(doc, bet, source, now) {
+  function upsert(doc, bet, source, now, opts) {
+    opts = opts || {};
     if (SOURCES.indexOf(source) < 0) return { error: 'source must be one of ' + SOURCES.join(', ') };
     var existingById = bet && typeof bet.id === 'string' ? findById(doc.bets, bet.id) : null;
-    var s = sanitize(bet, { requireCore: !existingById, oddsOptional: source === 'app', sport: existingById ? sportKey(existingById) : null });
-    if (s.errors.length) return { error: s.errors.join('; ') };
+    var s = sanitize(bet, { requireCore: !existingById, oddsOptional: source === 'app' || !!opts.allowMissingOdds, sport: existingById ? sportKey(existingById) : null });
+    if (s.errors.length) return s.code ? { error: s.errors.join('; '), code: s.code } : { error: s.errors.join('; ') };
     var f = s.fields, present = s.present, isApp = source === 'app';
     var row = existingById;
     if (row) {
@@ -326,7 +358,7 @@
       }
       addSource(row, source);
       row.updatedAt = now;
-      return { status: row.deleted ? 'deleted' : 'updated', row: row };
+      return withWarnings({ status: row.deleted ? 'deleted' : 'updated', row: row }, row);
     }
     var probe = { date: f.date || now.slice(0, 10), event: f.event, player: f.player, odds: f.odds, bettor: f.bettor, sport: f.sport,
       market: f.market || ((f.sport || DEFAULT_SPORT) === DEFAULT_SPORT ? 'Outright' : '') };
@@ -336,23 +368,32 @@
       addSource(hit, source);
       if (isApp && hit.deleted) hit.deleted = false;
       hit.updatedAt = now;
-      return { status: hit.deleted ? 'deleted' : 'merged', row: hit };
+      return withWarnings({ status: hit.deleted ? 'deleted' : 'merged', row: hit }, hit);
     }
     if (doc.bets.length >= LIMITS.rows) return { error: 'overlay is full (' + LIMITS.rows + ' rows)' };
     row = newRow(f, present, source, now);
     doc.bets.push(row);
-    return { status: 'created', row: row };
+    return withWarnings({ status: 'created', row: row }, row);
   }
 
   // Confirm (needsConfirm -> false). `bet` (optional) is applied first, like an app edit.
+  // Refused (code 'still_missing', HTTP 409) while the row still has no player or odds; the row is left as it was.
   function confirm(doc, id, bet, source, now) {
     var row = findById(doc.bets, id);
     if (!row) return { error: 'no bet with id ' + id, notFound: true };
+    var snap = JSON.parse(JSON.stringify(row));
     if (bet) {
       var b = Object.assign({}, bet, { id: id });
       var u = upsert(doc, b, source || 'app', now);
       if (u.error) return u;
     }
+    var gaps = rowGaps(row);
+    if (gaps.length) {
+      Object.keys(row).forEach(function (k) { delete row[k]; });
+      Object.assign(row, snap);
+      return { error: 'cannot confirm: still missing ' + gaps.join(' and ') + '. Send them in "bet" with the confirm.', code: 'still_missing', status: 409, gaps: gaps };
+    }
+    row.gaps = [];
     row.needsConfirm = false;
     row.confirmedAt = now;
     row.deleted = false;
@@ -399,6 +440,7 @@
     p.sport = r.sport || DEFAULT_SPORT;
     if (r.sourceUrl) p.sourceUrl = r.sourceUrl;
     if (r.replaces) p.replaces = r.replaces;
+    if (Array.isArray(r.gaps) && r.gaps.length) p.gaps = r.gaps.slice();
     return p;
   }
 
@@ -419,7 +461,7 @@
 
   var REAL_SOURCES = { bet99: 1, betonline: 1, 'sports-interaction': 1 };
   var CARRIED = ['date', 'tournament', 'market', 'pick', 'odds', 'book', 'link', 'units', 'result', 'closing', 'notes',
-    'currency', 'stakeAmount', 'pl', 'overlay', 'sources', 'needsConfirm', 'confirmedAt', 'matchedImport', 'overlayUpdatedAt', 'replaces', 'bettor', 'sport', 'sourceUrl'];
+    'currency', 'stakeAmount', 'pl', 'overlay', 'sources', 'needsConfirm', 'confirmedAt', 'matchedImport', 'overlayUpdatedAt', 'replaces', 'bettor', 'sport', 'sourceUrl', 'gaps'];
 
   // Merge fetched overlay rows into the app's picks (returns a new array; inputs untouched except
   // that kept picks are the same objects). opts.localEdits {id: iso} / opts.localDeletes {id: iso}
@@ -498,7 +540,7 @@
   return {
     SOURCES: SOURCES, LIMITS: LIMITS, DEFAULT_BETTOR: DEFAULT_BETTOR, DEFAULT_SPORT: DEFAULT_SPORT, inDefaultScope: inDefaultScope,
     normalizeOdds: normalizeOdds, oddsFromRaw: oddsFromRaw, weekOf: weekOf, dedupeKey: dedupeKey,
-    pickDedupeKey: pickDedupeKey, sanitize: sanitize, emptyDoc: emptyDoc, normalizeDoc: normalizeDoc,
+    pickDedupeKey: pickDedupeKey, sanitize: sanitize, rowGaps: rowGaps, emptyDoc: emptyDoc, normalizeDoc: normalizeDoc,
     upsert: upsert, confirm: confirm, remove: remove,
     rowToPick: rowToPick, pickToBet: pickToBet, applyOverlay: applyOverlay, matchImports: matchImports
   };
