@@ -456,7 +456,7 @@
     if (n99) bits.push(n99 + ' ' + b99Pill() + ' real bets (CAD).');
     if (nBol) bits.push(nBol + ' ' + bolPill() + ' real bets (USD).');
     if (nSi) bits.push(nSi + ' ' + siPill() + ' real bets (CAD).');
-    if (n99 || nBol || nSi) bits.push('1u = $20 in the currency of the book (USD or CAD).');
+    if (n99 || nBol || nSi) bits.push('1u = $100 from December 2026. Bets before then count at 1u = $20 in the book\'s currency (USD or CAD). No FX.');
     if (s.noStake) bits.push(s.noStake + ' bot-recorded bet' + (s.noStake === 1 ? ' has' : 's have') + ' no stake yet and ' + (s.noStake === 1 ? 'is' : 'are') + ' left out of units and P/L until you add units.');
     if (state.settings.includeEstimates) {
       bits.push(nEst
@@ -534,7 +534,7 @@
       if (BET99.length) parts.push(BET99.length + ' ' + b99Pill() + ' golf bets (CAD).');
       if (BETONLINE.length) parts.push(BETONLINE.length + ' ' + bolPill() + ' golf bets (USD). 17 BetOnline rows already in the sheet were left out.');
       if (SPORTS_INTERACTION.length) parts.push(SPORTS_INTERACTION.length + ' ' + siPill() + ' golf bets (CAD, batches 1–2).');
-      parts.push('1u = $20 in the currency of the book (USD at BetOnline, CAD at BET99 and Sports Interaction). The ledger is shown in units, not dollars.');
+      parts.push('The ledger is shown in units, not dollars. 1u = $100 from December 2026. Bets before then count at 1u = $20 in the book\'s currency (USD at BetOnline, CAD at BET99 and Sports Interaction). No FX.');
       parts.push('An X-card estimate is replaced only when a real row matches that pick; otherwise it is kept.');
       $('#real-note').innerHTML = parts.join(' ');
     }
