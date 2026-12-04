@@ -54,7 +54,8 @@
             <label class="field wide"><span>Profile picture link (pbs.twimg.com)</span><input name="imageUrl" placeholder="https://pbs.twimg.com/profile_images/…"></label>
             <label class="field wide"><span>Unit note (up to 200 characters, no dollars)</span><input name="unitNote" maxlength="200"></label>
             <label class="field"><span>Default stake mode</span>
-              <select name="defaultStakeMode"><option value="risk">Risk (units risked)</option><option value="to-win">To win (units to win)</option></select></label>
+              <select name="defaultStakeMode"><option value="to-win">To win (units to win)</option><option value="risk">Risk (units risked)</option></select></label>
+            <label class="field"><span>Assume units to win if none stated (blank = No units)</span><input name="assumeToWin" inputmode="decimal" placeholder="1"></label>
             <label class="toggle"><input type="checkbox" name="active" checked> Active (shown on public pages)</label>
           </div>
           <div class="actions"><button type="submit" class="btn btn-ink">Save profile</button></div>
@@ -80,7 +81,8 @@
             </div>
             <label class="field"><span>Stake mode</span>
               <select name="stakeMode"><option value="risk">Risk</option><option value="to-win">To win</option></select></label>
-            <label class="field"><span id="stake-label">Units risked (blank = No units)</span><input name="amount" inputmode="decimal"></label>
+            <label class="field"><span id="stake-label">Units to win (blank = assumed 1u to win)</span><input name="amount" inputmode="decimal"></label>
+            <label class="toggle"><input type="checkbox" name="noUnits"> No units (leave out of totals)</label>
             <label class="field"><span>Source</span>
               <select name="sourceType"><option value="x">X post</option><option value="newsletter">Newsletter</option><option value="other">Other</option></select></label>
             <label class="field"><span>Source link (required for X posts)</span><input name="sourceUrl" placeholder="https://x.com/…/status/…"></label>
@@ -100,7 +102,7 @@
       <!-- 3. that bettor's picks -->
       <section class="ad-section">
         <h2>Picks</h2>
-        <p class="muted">Bot and seed picks need your Confirm before they show on the public pages. Picks with no units show a No units flag and stay out of units and ROI.</p>
+        <p class="muted">Bot and seed picks need your Confirm before they show on the public pages. If a golf bettor does not state units, GreenBook assumes 1u to win (shown as "assumed: 1u to win") and counts it in units, P/L and ROI. Tick No units only when you want the pick left out of those totals.</p>
         <p class="ad-msg" id="list-msg" role="status"></p>
         <ul class="ad-picks" id="pick-list"></ul>
       </section>

@@ -101,11 +101,16 @@
     ((seed && seed.picks) || []).forEach(function (p) {
       var odds = OV.normalizeOdds(p);
       var row = { id: p.id, bettor: p.bettor, sport: p.sport || SPORT, event: p.event, date: OV.isoDate(p.date), player: p.player,
-        market: GB.normalizeMarket(p.market || 'Outright'), odds: odds, units: null, toWin: null, stakeMode: p.stakeMode || null,
+        market: GB.normalizeMarket(p.market || 'Outright'), odds: odds,
+        units: typeof p.units === 'number' ? p.units : null,
+        toWin: typeof p.toWin === 'number' ? p.toWin : null,
+        stakeMode: p.stakeMode || null, unitsAssumed: !!p.unitsAssumed, noUnits: !!p.noUnits,
         sourceType: p.sourceType || 'x', sourceUrl: p.sourceUrl || null, sourceLabel: p.sourceLabel || null,
         result: 'pending', needsConfirm: true, sources: ['seed'], seed: true, deleted: false, createdAt: null };
       row.week = OV.weekOf(row.date);
       if (have[OV.dedupeKey(row)]) return;
+      var prof = (seed && seed.bettors) ? seed.bettors[p.bettor] : null;
+      OV.applyAssumedStake(row, prof);
       out.push(row);
     });
     return out;
@@ -185,7 +190,8 @@
       var st = stakeOf(r), dec = decimalFromAmerican(r.odds), pl = plUnits(r);
       return { id: r.id, date: r.date || '', event: r.event || '', market: r.market || '', player: r.player || '',
         oddsAmerican: r.odds === null || r.odds === undefined ? '' : GB.formatAmerican(r.odds), oddsDecimal: dec ? dec.toFixed(2) : '',
-        stake: stakeLine(r), noUnits: st.noUnits, result: r.result || 'pending', pl: pl === null ? '' : fmtPL(pl),
+        stake: stakeLine(r), noUnits: st.noUnits, assumed: !!r.unitsAssumed, assumedLabel: r.unitsAssumed ? ('assumed: ' + fmtU(st.toWin || 1) + ' to win') : '',
+        result: r.result || 'pending', pl: pl === null ? '' : fmtPL(pl),
         unconfirmed: !isConfirmed(r), seed: !!r.seed, source: sourceLink(r) };
     });
   }
@@ -240,13 +246,18 @@
       (s.noUnits ? cell('No units', String(s.noUnits)) : '') + '</dl>';
   }
 
+  function assumedNote(p) {
+    var amt = OV.assumedToWinOf(p);
+    if (amt === null) return '';
+    return '<p class="bt-unitnote">He doesn\'t post units; we assume ' + esc(fmtU(amt)) + ' to win per pick.</p>';
+  }
   function profileHeaderHtml(p, s) {
     var x = xUrl(p);
     var link = function (inner, cls) { return x ? '<a class="' + cls + '" href="' + esc(x) + '"' + EXT + '>' + inner + '</a>' : '<span class="' + cls + '">' + inner + '</span>'; };
     return '<div class="bt-head">' + avatarHtml(p, 96) + '<div class="bt-id">' +
       '<h1 class="bt-display">' + link(esc(p.name || p.id), 'bt-name-link') + '</h1>' +
       (p.handle ? '<p class="bt-handle-line">' + link('@' + esc(p.handle), 'bt-handle') + '</p>' : '') +
-      (p.unitNote ? '<p class="bt-unitnote">' + esc(p.unitNote) + '</p>' : '') +
+      (p.unitNote ? '<p class="bt-unitnote">' + esc(p.unitNote) + '</p>' : assumedNote(p)) +
       '</div></div>' + statsStripHtml(s);
   }
 
@@ -258,6 +269,7 @@
       '<div class="bt-pick"><span class="bt-player">' + esc(it.player) + '</span><span class="bt-mkt">' + esc(it.market) + '</span></div>' +
       '<div class="bt-line"><span class="bt-odds">' + esc(it.oddsAmerican) + (it.oddsDecimal ? ' <small>(' + esc(it.oddsDecimal) + ')</small>' : '') + '</span>' +
       (it.noUnits ? '<span class="bt-nounits" title="No units stated: shown, but left out of units and ROI">No units</span>' : '<span class="bt-stake">' + esc(it.stake) + '</span>') +
+      (it.assumed ? '<span class="bt-assumed" title="Units were not stated on the source; GreenBook assumed this amount">' + esc(it.assumedLabel) + '</span>' : '') +
       '<span class="bt-pill ' + esc(it.result) + '">' + esc(it.result) + '</span>' + (it.pl ? '<span class="bt-pl">' + esc(it.pl) + '</span>' : '') + '</div>' +
       '<div class="bt-card-foot"><span class="bt-credit">Pick by ' + esc(p.name || p.id) + (p.handle ? ' (@' + esc(p.handle) + ')' : '') + '</span>' +
       (it.unconfirmed ? '<span class="bt-unconf">Unconfirmed</span>' : '') + src + '</div></li>';
@@ -272,7 +284,7 @@
     stakeLine: stakeLine, plUnits: plUnits, fmtU: fmtU, fmtPL: fmtPL, fmtROI: fmtROI,
     profilesFrom: profilesFrom, isTrackedRow: isTrackedRow, isConfirmed: isConfirmed, seedRows: seedRows, publicRows: publicRows,
     summarize: summarize, record: record, leaderboard: leaderboard, feed: feed, sourceLink: sourceLink,
-    esc: esc, avatarHtml: avatarHtml, leaderboardHtml: leaderboardHtml, profileHeaderHtml: profileHeaderHtml,
+    esc: esc, avatarHtml: avatarHtml, leaderboardHtml: leaderboardHtml, profileHeaderHtml: profileHeaderHtml, assumedNote: assumedNote,
     statsStripHtml: statsStripHtml, cardHtml: cardHtml, feedHtml: feedHtml, xUrl: xUrl, pageUrl: pageUrl
   };
 });

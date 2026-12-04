@@ -1166,9 +1166,12 @@ test('overlay: stakeMode / toWin / sourceType / sourceLabel validation; to-win s
   const b = OV.upsert(doc, Object.assign({ bettor: 'Example Tipster Two', odds: -120 }, base), 'bot-x', T0);
   assert.strictEqual(b.row.bettor, 'tip-two', 'name resolves to the profile id');
   assert.strictEqual(b.row.stakeMode, 'to-win');
-  assert.strictEqual(b.row.units, null);
+  assert.strictEqual(b.row.toWin, 1, 'unstated units default to 1u to win');
+  assert.ok(b.row.unitsAssumed);
+  near(b.row.units, 1.2, '-120 to win 1 = risk 1.2');
   OV.upsert(doc, { id: b.row.id, toWin: 5 }, 'app', T1);
   near(b.row.units, 6, '-120 to win 5 = risk 6');
+  assert.ok(!b.row.unitsAssumed, 'a stated toWin clears unitsAssumed');
   // risk bettor; @handle resolves; risk mode keeps no toWin
   const c = OV.upsert(doc, Object.assign({ bettor: '@EXAMPLE_ONE', odds: 900, units: 1 }, base), 'bot-x', T0);
   assert.ok(c.row.bettor === 'tip-one' && c.row.stakeMode === 'risk' && c.row.toWin === null && c.row.units === 1);
@@ -1265,7 +1268,7 @@ test('public totals: confirmed only, No units shown but not in ROI/units, ROI/P&
   add({ bettor: 'tip-one', player: 'Fake C', odds: 150, units: 1, result: 'push' });   // 0
   add({ bettor: 'tip-one', player: 'Fake D', odds: 150, units: 1, result: 'void' });   // left out
   add({ bettor: 'tip-one', player: 'Fake E', odds: 150, units: 1 });                   // pending
-  add({ bettor: 'tip-one', player: 'Fake F', odds: 5000, result: 'win' });             // No units win: not in totals
+  add({ bettor: 'tip-one', player: 'Fake F', odds: 5000, result: 'win', noUnits: true }); // explicit No units win: not in totals
   const draft = add({ bettor: 'tip-one', player: 'Fake G', odds: 300, units: 5, result: 'win' }, 'bot-x'); // unconfirmed
   add({ bettor: 'tip-two', player: 'Fake H', odds: 201, toWin: 5, result: 'win' });    // +5 on 2.4876
   add({ player: 'Fake Finn', odds: 100, units: 50, result: 'win' });                   // Finn's own: never public
@@ -1326,12 +1329,19 @@ test('Finn app unchanged: tracked rows and the bettors map never reach Finn\'s a
 
 test('seed merge: seed rows are Needs confirm, shown only with drafts, skipped when the overlay holds the same pick', () => {
   assert.deepStrictEqual(Object.keys(SEED.bettors).sort(), ['mattvincenzi', 'pat-mayo']);
-  assert.ok(SEED.picks.every((p) => p.bettor === 'pat-mayo' && p.sourceUrl && !('units' in p) && !('toWin' in p)), 'Pat Mayo only, no units, all linked');
+  assert.ok(SEED.picks.every((p) => p.bettor === 'pat-mayo' && p.sourceUrl && p.unitsAssumed && p.toWin === 1 && p.stakeMode === 'to-win'), 'Pat Mayo only, assumed 1u to win, all linked');
   assert.ok(SEED.picks.every((p) => !/mail\.google/i.test(p.sourceUrl)));
+  assert.ok(SEED.bettors['pat-mayo'].defaultStakeMode === 'to-win' && SEED.bettors['pat-mayo'].assumeToWin === 1);
+  assert.strictEqual(SEED.bettors['mattvincenzi'].defaultStakeMode, 'to-win');
   const doc = OV.emptyDoc();
   let seeds = BT.seedRows(SEED, doc.bets);
   assert.strictEqual(seeds.length, SEED.picks.length);
   assert.ok(seeds.every((r) => r.needsConfirm && r.seed && r.sources[0] === 'seed' && r.result === 'pending'));
+  assert.ok(seeds.every((r) => r.unitsAssumed && r.toWin === 1 && r.units > 0), 'seeds get assumed 1u to win and computed risk');
+  const spaun = seeds.find((r) => r.player === 'JJ Spaun');
+  near(spaun.units, 0.0714, 'Spaun +1400 to win 1u', 1e-4);
+  const scottie = seeds.find((r) => r.player === 'Scottie Scheffler');
+  near(scottie.units, 0.5, 'Scheffler +200 to win 1u');
   assert.strictEqual(BT.publicRows(doc, SEED).rows.length, 0, 'never public without drafts');
   assert.strictEqual(BT.publicRows(doc, SEED, { drafts: true }).rows.length, SEED.picks.length);
   // Finn confirms one in admin (create as app + confirm): that seed disappears, the real row counts
@@ -1352,8 +1362,45 @@ test('seed merge: seed rows are Needs confirm, shown only with drafts, skipped w
   // the newsletter seed shows "View newsletter"
   const nl = BT.feed(BT.seedRows(SEED, []), 'pat-mayo', 'all').find((i) => i.source.url.includes('substack'));
   assert.strictEqual(nl.source.label, 'View newsletter');
+  assert.ok(nl.assumed && nl.assumedLabel === 'assumed: 1u to win' && nl.stake.startsWith('to win 1u / risk'), 'assumed badge on seed feed');
+  assert.ok(BT.feedHtml(BT.feed(BT.seedRows(SEED, []), 'pat-mayo', 'all'), SEED.bettors['pat-mayo']).includes('assumed: 1u to win'));
+  assert.ok(BT.profileHeaderHtml(SEED.bettors['pat-mayo'], BT.summarize([])).includes("assume 1u to win per pick"));
   assert.strictEqual(BT.sourceLink({ sourceType: 'newsletter', sourceLabel: 'Newsletter' }).label, 'Newsletter');
   assert.strictEqual(BT.sourceLink({ sourceType: 'newsletter', sourceLabel: 'Newsletter' }).url, '');
+});
+
+test('assumed 1u to win is the default for tracked golf bettors; explicit No units still works; Finn is not assumed', () => {
+  const doc = tbDoc();
+  const base = { event: 'Made-up Open', market: 'Outright', date: '2026-12-03', sourceUrl: XURL };
+  // missing assumeToWin on the profile still assumes 1u to win
+  const a = OV.upsert(doc, Object.assign({ bettor: 'tip-one', player: 'Fake Assumed', odds: 400 }, base), 'bot-x', T0);
+  assert.ok(!a.error, a.error);
+  assert.ok(a.row.unitsAssumed && a.row.stakeMode === 'to-win' && a.row.toWin === 1);
+  near(a.row.units, 0.25, '+400 to win 1 = risk 0.25');
+  // counted in totals once confirmed
+  OV.confirm(doc, a.row.id, { result: 'win' }, 'app', T0);
+  const s = BT.summarize(BT.publicRows(doc, NOSEED).rows.filter((r) => r.bettor === 'tip-one'));
+  near(s.risked, 0.25); near(s.pl, 1); assert.strictEqual(s.noUnits, 0);
+  const item = BT.feed(BT.publicRows(doc, NOSEED).rows, 'tip-one', 'all')[0];
+  assert.ok(item.assumed && item.assumedLabel === 'assumed: 1u to win' && item.stake === 'to win 1u / risk 0.25u');
+  // stated units clear the flag
+  OV.upsert(doc, { id: a.row.id, toWin: 2 }, 'app', T1);
+  assert.ok(!a.row.unitsAssumed && a.row.toWin === 2);
+  near(a.row.units, 0.5);
+  // explicit no units is still excluded
+  const n = OV.upsert(doc, Object.assign({ bettor: 'tip-one', player: 'Fake None', odds: 500, noUnits: true, result: 'win' }, base), 'app', T0);
+  assert.ok(n.row.noUnits && !n.row.unitsAssumed && n.row.units === null && n.row.toWin === null);
+  const s2 = BT.summarize(BT.publicRows(doc, NOSEED).rows.filter((r) => r.bettor === 'tip-one'));
+  assert.strictEqual(s2.noUnits, 1);
+  assert.ok(s2.risked > 0, 'assumed/stated units still counted');
+  // profile opt-out: assumeToWin null -> unstated stays No units
+  doc.bettors['tip-two'].assumeToWin = null;
+  const o = OV.upsert(doc, Object.assign({ bettor: 'tip-two', player: 'Fake Optout', odds: 200 }, base), 'bot-x', T0);
+  assert.ok(!o.row.unitsAssumed && (o.row.units === null || o.row.toWin === null));
+  assert.ok(BT.stakeOf(o.row).noUnits);
+  // Finn is never auto-assumed
+  const f = OV.upsert(doc, { event: 'Made-up Open', player: 'Fake Finn', market: 'Outright', odds: 200, date: '2026-12-03' }, 'app', T0);
+  assert.ok(!f.row.unitsAssumed && f.row.units === null);
 });
 
 test('public pages: no "$" money text in the HTML, page script or rendered fixtures; links are safe', () => {

@@ -249,6 +249,11 @@
     if (has('sourceLabel')) { f.sourceLabel = cleanStr(b.sourceLabel, STR.sourceLabel, 'sourceLabel', errs); present.sourceLabel = 1; }
     if (has('needsConfirm')) { f.needsConfirm = !!b.needsConfirm; present.needsConfirm = 1; }
     if (has('matchedImport')) { f.matchedImport = !!b.matchedImport; present.matchedImport = 1; }
+    // Explicit no-units (opt out of the 1u-to-win default). `assume: false` means the same.
+    if (has('noUnits') || has('assume')) {
+      var nu = has('noUnits') ? !!b.noUnits : b.assume === false;
+      f.noUnits = nu; present.noUnits = 1;
+    }
     if (present.event && !f.event && !opts.requireCore) errs.push('event cannot be blank');
     if (golf && present.player && !f.player && !opts.requireCore) errs.push('player cannot be blank');
     if (!golf && present.market && !f.market && !opts.requireCore) errs.push('market cannot be blank');
@@ -280,7 +285,7 @@
     if (!b || typeof b !== 'object' || Array.isArray(b)) return { profile: null, errors: ['bettor must be an object'] };
     var has = function (k) { return Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined; };
     var p = existing ? JSON.parse(JSON.stringify(existing)) : { id: null, name: null, handle: null, profileUrl: null, imageUrl: null,
-      unitNote: null, defaultStakeMode: 'risk', active: true, createdAt: now, updatedAt: now };
+      unitNote: null, defaultStakeMode: 'to-win', assumeToWin: 1, active: true, createdAt: now, updatedAt: now };
     var id = typeof b.id === 'string' ? b.id.trim() : b.id;
     if (typeof id !== 'string' || !BETTOR_ID_RE.test(id)) errs.push('bettor id must be a short slug: lowercase letters, digits and - (like pat-mayo)');
     else if (id === GB.norm(DEFAULT_BETTOR)) errs.push('"finn" is reserved for Finn\'s own bets');
@@ -310,8 +315,16 @@
       }
     }
     if (has('defaultStakeMode')) {
-      var m = b.defaultStakeMode === null || b.defaultStakeMode === '' ? 'risk' : String(b.defaultStakeMode).trim().toLowerCase();
+      var m = b.defaultStakeMode === null || b.defaultStakeMode === '' ? 'to-win' : String(b.defaultStakeMode).trim().toLowerCase();
       if (STAKE_MODES.indexOf(m) < 0) errs.push('defaultStakeMode must be risk or to-win'); else p.defaultStakeMode = m;
+    }
+    if (has('assumeToWin')) {
+      if (b.assumeToWin === null || b.assumeToWin === '' || b.assumeToWin === 'none') p.assumeToWin = null;
+      else {
+        var atw = cleanNum(b.assumeToWin, 'assumeToWin', errs, 0, 1000);
+        if (atw !== null && !(atw > 0)) errs.push('assumeToWin must be more than 0, or blank to opt out');
+        else if (atw !== null) p.assumeToWin = atw;
+      }
     }
     if (has('active')) p.active = !!b.active;
     if (p.name && p.name.indexOf('$') >= 0) errs.push('name must not contain $');
@@ -348,6 +361,31 @@
   function profileFor(row, profiles) {
     var k = bettorKey(row);
     return profiles && Object.prototype.hasOwnProperty.call(profiles, k) ? profiles[k] : null;
+  }
+
+  // How many units to win to assume for a tracked golf bettor when none are stated.
+  // Missing field -> 1 (Finn's default). Explicit null / "none" -> no assumption (No units).
+  function assumedToWinOf(prof) {
+    if (!prof) return null;
+    if (Object.prototype.hasOwnProperty.call(prof, 'assumeToWin') && prof.assumeToWin === null) return null;
+    if (typeof prof.assumeToWin === 'number' && prof.assumeToWin > 0) return prof.assumeToWin;
+    return 1;
+  }
+  // If the row still has no stake, apply the assumed to-win default (mutates row).
+  function applyAssumedStake(row, prof) {
+    if (!row || row.noUnits) return row;
+    if (typeof row.units === 'number' && row.units > 0) return row;
+    if (typeof row.toWin === 'number' && row.toWin > 0) return row;
+    if (sportKey(row) !== DEFAULT_SPORT) return row;
+    if (bettorKey(row) === GB.norm(DEFAULT_BETTOR)) return row;
+    var amt = assumedToWinOf(prof);
+    if (amt === null) return row;
+    row.stakeMode = 'to-win';
+    row.toWin = amt;
+    row.unitsAssumed = true;
+    row.noUnits = false;
+    applyStake(row);
+    return row;
   }
 
   // Keep units (risk) in step with toWin for a to-win bet: risk = toWin / (decimal - 1). A risk
@@ -387,7 +425,7 @@
   function blank(v) { return v === undefined || v === null || v === ''; }
   // bettor and sport are set when a row is created and never change (they are part of its identity).
   var FILLABLE = ['date', 'market', 'odds', 'closing', 'units', 'stake', 'pl', 'currency', 'book', 'link', 'sourceUrl', 'note', 'replaces',
-    'stakeMode', 'toWin', 'sourceType', 'sourceLabel'];
+    'stakeMode', 'toWin', 'sourceType', 'sourceLabel', 'unitsAssumed', 'noUnits'];
   var EDITABLE = ['event', 'player'].concat(FILLABLE, ['result', 'matchedImport']);
 
   function addSource(row, source) {
@@ -406,6 +444,15 @@
     });
     if (!row.date) row.date = row.createdAt.slice(0, 10);
     row.week = weekOf(row.date);
+    if (present.noUnits && f.noUnits) {
+      row.noUnits = true; row.unitsAssumed = false; row.units = null; row.toWin = null;
+    } else {
+      if (present.noUnits && f.noUnits === false) row.noUnits = false;
+      if ((present.units && typeof f.units === 'number' && f.units > 0) ||
+          (present.toWin && typeof f.toWin === 'number' && f.toWin > 0)) {
+        row.unitsAssumed = false; row.noUnits = false;
+      }
+    }
     applyStake(row);
   }
 
@@ -415,7 +462,7 @@
       event: f.event || null, date: f.date || now.slice(0, 10), week: '', player: f.player || null,
       market: f.market || (sport === DEFAULT_SPORT ? 'Outright' : null), odds: f.odds === undefined ? null : f.odds, closing: null,
       units: null, stake: null, pl: null, currency: null, book: null, link: null, sourceUrl: null,
-      stakeMode: 'risk', toWin: null, sourceType: 'x', sourceLabel: null,
+      stakeMode: 'risk', toWin: null, unitsAssumed: false, noUnits: false, sourceType: 'x', sourceLabel: null,
       result: 'pending', sources: [], needsConfirm: source !== 'app',
       confirmedAt: null, deleted: false, matchedImport: false, replaces: null, createdAt: now, updatedAt: now, note: null };
     applyFields(row, f, present, true);
@@ -466,6 +513,7 @@
       }
       var overwrite = isApp || !row.confirmedAt;
       applyFields(row, f, present, overwrite);
+      applyAssumedStake(row, profileFor(row, profiles));
       if (isApp) {
         if (present.needsConfirm) row.needsConfirm = f.needsConfirm;
         if (row.deleted) row.deleted = false;
@@ -479,6 +527,7 @@
     var hit = f.odds === null || f.odds === undefined ? null : findByKey(doc.bets, dedupeKey(probe), f.id);
     if (hit) {
       applyFields(hit, f, present, false);
+      applyAssumedStake(hit, profileFor(hit, profiles));
       addSource(hit, source);
       if (isApp && hit.deleted) hit.deleted = false;
       hit.updatedAt = now;
@@ -486,6 +535,7 @@
     }
     if (doc.bets.length >= LIMITS.rows) return { error: 'overlay is full (' + LIMITS.rows + ' rows)' };
     row = newRow(f, present, source, now);
+    applyAssumedStake(row, profileFor(row, profiles));
     doc.bets.push(row);
     return { status: 'created', row: row };
   }
@@ -647,7 +697,7 @@
     pickDedupeKey: pickDedupeKey, sanitize: sanitize, emptyDoc: emptyDoc, normalizeDoc: normalizeDoc,
     upsert: upsert, confirm: confirm, remove: remove, bettorKey: bettorKey, sportKey: sportKey,
     STAKE_MODES: STAKE_MODES, SOURCE_TYPES: SOURCE_TYPES, sanitizeBettor: sanitizeBettor, upsertBettor: upsertBettor,
-    resolveBettor: resolveBettor, isoDate: isoDate,
+    resolveBettor: resolveBettor, isoDate: isoDate, assumedToWinOf: assumedToWinOf, applyAssumedStake: applyAssumedStake,
     rowToPick: rowToPick, pickToBet: pickToBet, applyOverlay: applyOverlay, matchImports: matchImports
   };
 });

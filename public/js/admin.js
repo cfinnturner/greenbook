@@ -97,7 +97,8 @@
     f.elements.id.value = isNew ? '' : state.current;
     f.elements.id.readOnly = !isNew;
     ['name', 'handle', 'profileUrl', 'imageUrl', 'unitNote'].forEach(function (k) { f.elements[k].value = p[k] || ''; });
-    f.elements.defaultStakeMode.value = p.defaultStakeMode === 'to-win' ? 'to-win' : 'risk';
+    f.elements.defaultStakeMode.value = p.defaultStakeMode === 'risk' ? 'risk' : 'to-win';
+    f.elements.assumeToWin.value = p.assumeToWin == null ? '' : p.assumeToWin;
     f.elements.active.checked = p.active !== false;
     msg('profile-msg', '');
   }
@@ -106,7 +107,8 @@
     var f = e.target, v = function (k) { return f.elements[k].value.trim(); };
     var handle = v('handle').replace(/^@/, '');
     var b = { id: v('id').toLowerCase(), name: v('name'), handle: handle, profileUrl: v('profileUrl') || (handle ? 'https://x.com/' + handle : ''),
-      imageUrl: v('imageUrl'), unitNote: v('unitNote'), defaultStakeMode: f.elements.defaultStakeMode.value, active: f.elements.active.checked };
+      imageUrl: v('imageUrl'), unitNote: v('unitNote'), defaultStakeMode: f.elements.defaultStakeMode.value,
+      assumeToWin: f.elements.assumeToWin.value.trim() === '' ? null : f.elements.assumeToWin.value, active: f.elements.active.checked };
     msg('profile-msg', 'Saving…');
     post({ action: 'bettor', bettor: b }).then(function (d) {
       state.current = d.bettor.id;
@@ -128,7 +130,8 @@
   }
   function setStakeDefault() {
     var p = state.profiles[pf.elements.bettor.value];
-    pf.elements.stakeMode.value = p && p.defaultStakeMode === 'to-win' ? 'to-win' : 'risk';
+    pf.elements.stakeMode.value = p && p.defaultStakeMode === 'risk' ? 'risk' : 'to-win';
+    pf.elements.noUnits.checked = false;
   }
   function oddsFromForm() {
     var raw = pf.elements.odds.value.trim(), mode = pf.elements.oddsMode.value;
@@ -139,7 +142,7 @@
   function amount() { var s = pf.elements.amount.value.trim(); return s === '' ? null : Number(s); }
   function stakeUi() {
     var toWin = pf.elements.stakeMode.value === 'to-win';
-    el('stake-label').textContent = toWin ? 'Units to win (blank = No units)' : 'Units risked (blank = No units)';
+    el('stake-label').textContent = toWin ? 'Units to win (blank = assumed 1u to win)' : 'Units risked (blank = assumed 1u to win if the bettor has an assumption)';
     var o = oddsFromForm(), a = amount();
     var row = { stakeMode: toWin ? 'to-win' : 'risk', odds: o ? o.american : null, units: toWin ? null : a, toWin: toWin ? a : null };
     el('stake-preview').textContent = o && o.american === null ? 'Odds not understood yet.' :
@@ -170,9 +173,10 @@
     pf.elements.oddsMode.value = 'american';
     pf.elements.odds.value = r.odds === null || r.odds === undefined ? '' : GB.formatAmerican(r.odds);
     // Show the stake the row really holds: to-win only when it has toWin; risk when it has units.
-    var dflt = (state.profiles[OV.bettorKey(r)] || {}).defaultStakeMode === 'to-win' ? 'to-win' : 'risk';
-    pf.elements.stakeMode.value = r.stakeMode === 'to-win' && r.toWin ? 'to-win' : r.units ? 'risk' : (r.stakeMode || dflt);
-    pf.elements.amount.value = pf.elements.stakeMode.value === 'to-win' ? (r.toWin || '') : (r.units || '');
+    var dflt = (state.profiles[OV.bettorKey(r)] || {}).defaultStakeMode === 'risk' ? 'risk' : 'to-win';
+    pf.elements.stakeMode.value = r.stakeMode === 'to-win' && r.toWin ? 'to-win' : (r.units && !r.unitsAssumed ? 'risk' : (r.stakeMode || dflt));
+    pf.elements.amount.value = r.noUnits ? '' : (r.unitsAssumed ? '' : (pf.elements.stakeMode.value === 'to-win' ? (r.toWin || '') : (r.units || '')));
+    pf.elements.noUnits.checked = !!r.noUnits;
     pf.elements.sourceType.value = r.sourceType || 'x';
     pf.elements.sourceUrl.value = r.sourceUrl || '';
     pf.elements.sourceLabel.value = r.sourceLabel || '';
@@ -193,11 +197,11 @@
     var o = oddsFromForm();
     if (!o || o.american === null) return { error: 'Odds not understood. Check the "Odds written as" choice.' };
     var a = amount();
-    if (a !== null && !(a > 0)) return { error: 'Units must be a number above 0, or blank for No units.' };
+    if (a !== null && !(a > 0)) return { error: 'Units must be a number above 0, or blank to use the assumed 1u to win (tick No units to leave it out).' };
     if (v('sourceType') === 'x' && !v('sourceUrl')) return { error: 'Add the link to the X post.' };
     var toWin = v('stakeMode') === 'to-win';
     var bet = { event: v('event'), date: v('date') || today(), player: v('player'), market: v('market'), odds: o.american,
-      stakeMode: toWin ? 'to-win' : 'risk', toWin: toWin ? a : null, sourceType: v('sourceType'),
+      stakeMode: toWin ? 'to-win' : 'risk', toWin: toWin ? a : null, noUnits: !!f.elements.noUnits.checked, sourceType: v('sourceType'),
       sourceUrl: v('sourceUrl') || null, sourceLabel: v('sourceLabel') || null, result: v('result') };
     if (!toWin) bet.units = a;
     else if (a === null) bet.units = null;
@@ -248,6 +252,7 @@
     el('pick-list').innerHTML = state.rows.map(function (r) {
       var st = BT.stakeOf(r), src = BT.sourceLink(r), dec = BT.decimalFromAmerican(r.odds);
       var flags = (r.seed ? '<span class="ad-flag seed">Seed</span>' : '') + (r.needsConfirm ? '<span class="ad-flag nc">Needs confirm</span>' : '') +
+        (r.unitsAssumed ? '<span class="ad-flag assumed">assumed: ' + BT.fmtU(st.toWin || 1) + ' to win</span>' : '') +
         (st.noUnits ? '<span class="ad-flag nounits">No units</span>' : '');
       var settle = '<select data-act="settle" aria-label="Result"' + (r.seed ? ' disabled title="Confirm it first"' : '') + '>' +
         GB.RESULTS.map(function (x) { return '<option value="' + x + '"' + (x === (r.result || 'pending') ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>';

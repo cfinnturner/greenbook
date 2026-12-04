@@ -53,6 +53,7 @@
 .bt-odds { font-weight: 700; }
 .bt-odds small { font-weight: 500; color: var(--slate); }
 .bt-nounits { font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 1px 8px; border: 1px dashed var(--slate); color: var(--slate); border-radius: 999px; }
+.bt-assumed, .ad-flag.assumed { font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 1px 8px; border: 1px solid var(--sage); color: var(--sage-ink); border-radius: 999px; background: transparent; }
 .bt-pill { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px; background: var(--hi); color: var(--slate); }
 .bt-pill.win { background: rgba(110, 138, 106, .2); color: var(--sage-ink); }
 .bt-pill.loss { background: rgba(194, 56, 56, .12); color: var(--crimson); }

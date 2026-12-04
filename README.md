@@ -212,7 +212,8 @@ separate: the main GreenBook app and every total in it still show only Finn's go
 `id` (short slug used in the address: lowercase letters, digits and `-`, like `pat-mayo`), `name`,
 `handle` (X handle, without @), `profileUrl` (https on `x.com` only), `imageUrl` (https on
 `pbs.twimg.com` only; if it fails to load, an initials circle shows), `unitNote` (up to 200 characters,
-no `$`), `defaultStakeMode` (`risk` or `to-win`), `active` (false hides them from the public pages),
+no `$`), `defaultStakeMode` (`risk` or `to-win`; new profiles default to `to-win`),
+`assumeToWin` (a number such as `1`, or `null` to opt out), `active` (false hides them from the public pages),
 `createdAt`, `updatedAt`. Starting profiles for Matt Vincenzi (`mattvincenzi`) and Pat Mayo (`pat-mayo`)
 are in `public/js/bettors-seed.js`; a profile saved in /admin wins over the seed one.
 
@@ -226,8 +227,17 @@ instead, so each pick has a `stakeMode`:
   Both numbers are shown, like "to win 5u / risk 2.49u" (rounded to 2 decimals; the maths uses the exact value).
 - A new pick with no `stakeMode` takes the bettor's `defaultStakeMode`. Sending `toWin` on its own also
   means to-win. `toWin` with `"stakeMode":"risk"` is refused.
-- A pick with no units and no `toWin` shows a **No units** flag. It still counts as a pick (and in W-L-P),
-  but stays **out of units risked, P/L and ROI**.
+- **Assumed 1u to win (the default for tracked golf bettors).** If a tracked golf bettor's pick has no
+  stated `units` and no `toWin`, GreenBook treats it as to-win at a flat **1u to win**, works out units
+  risked from the odds, and **counts it in units, P/L and ROI**. The row is marked `unitsAssumed: true`
+  and the public pages show an **assumed: 1u to win** badge, plus a short note on the profile
+  ("He doesn't post units; we assume 1u to win per pick"). The amount comes from the bettor's
+  `assumeToWin` (default `1` when the field is missing). Set `assumeToWin` to `null` (or send `""` /
+  `"none"` in /admin) to opt out, so unstated picks stay No units instead. A later stated `units` or
+  `toWin` clears `unitsAssumed`. Finn's own bets are never auto-assumed.
+- **No units** is still possible for an explicit opt-out: send `"noUnits": true` or `"assume": false`
+  with no `units`/`toWin`. Those picks show a **No units** flag, still count as a pick (and in W-L-P),
+  and stay **out of units risked, P/L and ROI**. That is no longer the default for golf bettors.
 - P/L in units: win = risk × (decimal − 1), loss = −risk, push and void = 0, pending left out.
   ROI = P/L ÷ units risked on settled (win, loss, push) picks that have units. Each-way and place terms are
   not modelled; settle them with the normal result values.
@@ -239,7 +249,8 @@ tracked bettor must have its `sourceUrl`. A bet's `bettor` can be the profile id
 
 **How bots add a tracked bettor's pick** (same endpoint and key as above; it arrives as **Needs confirm**):
 
-Pat Mayo posts player + odds with no units, so send no units:
+Pat Mayo posts player + odds with no units, so send no units: GreenBook assumes 1u to win
+(`unitsAssumed: true`). To leave a pick out of totals instead, add `"noUnits": true`.
 
 ```sh
 curl -X POST https://greenbook-finn.netlify.app/api/bets \
@@ -264,7 +275,7 @@ Add or update a bettor profile (only the fields you send change on an update):
 ```sh
 curl -X POST https://greenbook-finn.netlify.app/api/bets \
   -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
-  -d '{"action":"bettor","bettor":{"id":"example-tipster","name":"Example Tipster","handle":"ExampleTipster","profileUrl":"https://x.com/ExampleTipster","imageUrl":"https://pbs.twimg.com/profile_images/ID/NAME_400x400.jpg","unitNote":"States units on every post.","defaultStakeMode":"risk","active":true}}'
+  -d '{"action":"bettor","bettor":{"id":"example-tipster","name":"Example Tipster","handle":"ExampleTipster","profileUrl":"https://x.com/ExampleTipster","imageUrl":"https://pbs.twimg.com/profile_images/ID/NAME_400x400.jpg","unitNote":"States units on every post.","defaultStakeMode":"to-win","assumeToWin":1,"active":true}}'
 ```
 
 Check a key without changing anything: `{"action":"ping"}` answers `200` for a good key, `401` for a
@@ -276,8 +287,8 @@ wrong one and `503` when writes are off.
 2. Pick the bettor. Edit the profile if needed and press **Save profile** (seed profiles say "not saved
    yet" until you do; they still work before that).
 3. The **Picks** list shows that bettor's picks, including bot rows (**Needs confirm**) and seed picks
-   (**Seed**). Press **Confirm** to publish one, **Edit** to fix it first (add units or to-win units
-   there), **Delete** to remove it (**Dismiss** for a seed), and use the result menu to settle it
+   (**Seed**). Press **Confirm** to publish one, **Edit** to fix it first (change units or tick
+   No units), **Delete** to remove it (**Dismiss** for a seed), and use the result menu to settle it
    (pending, win, loss, push, void).
 4. **Add a pick** adds and confirms a pick in one go. Use the links at the top to view the public page,
    or the "Preview with unconfirmed" link (`?drafts=1`).
