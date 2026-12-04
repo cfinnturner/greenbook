@@ -299,15 +299,24 @@
     return lines.join('\r\n') + '\r\n';
   }
 
+  // Column names the importer tries for the player and the odds, best first. Shown in the import
+  // summary so it is clear what was looked at.
+  var PICK_COLUMNS = ['Pick', 'Player', 'Selection', 'Runner', 'Description detail', 'Bet'];
+  var ODDS_COLUMNS = ['Odds taken', 'Odds', 'American Odds', 'Price', 'Decimal Odds', 'Line'];
+  function colKey(h) { return norm(h).replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim(); }
+
   function headerIndex(header) {
-    var idx = {};
+    var idx = {}, pickRank = 99, oddsRank = 99;
     header.forEach(function (h, i) {
-      var k = norm(h).replace(/[^a-z ]/g, '').trim();
+      var k = colKey(h);
+      var pr = PICK_COLUMNS.map(colKey).indexOf(k), or = ODDS_COLUMNS.map(colKey).indexOf(k);
       if (k === 'date') idx.date = i;
       else if (k === 'tournament' || k === 'event') idx.tournament = i;
       else if (k === 'market' || k === 'bet type') idx.market = i;
-      else if (k === 'pick' || k === 'player') idx.pick = i;
-      else if (k === 'odds taken' || k === 'odds') idx.odds = i;
+      else if (pr >= 0) { if (pr < pickRank) { pickRank = pr; idx.pick = i; idx.pickHeader = String(h).trim(); } }
+      else if (or >= 0) {
+        if (or < oddsRank) { oddsRank = or; idx.odds = i; idx.oddsHeader = String(h).trim(); idx.oddsKind = k === 'decimal odds' ? 'decimal' : k === 'american odds' || k === 'odds taken' ? 'american' : 'any'; }
+      }
       else if (k === 'book' || k === 'sportsbook') idx.book = i;
       else if (k === 'link' || k === 'url') idx.link = i;
       else if (k === 'units' || k === 'stake') idx.units = i;
@@ -329,28 +338,42 @@
   }
   function pad(n) { return ('0' + n).slice(-2); }
 
-  // Rows (array of arrays with a header row first) in picks-log / GreenBook export format.
+  // Odds cell -> whole American odds or null. kind: 'american' | 'decimal' | 'any' (American first, then decimal).
+  function importOdds(txt, kind) {
+    var s = String(txt === null || txt === undefined ? '' : txt).trim();
+    if (!s) return null;
+    if (kind !== 'decimal') {
+      var a = parseAmerican(s);
+      if (a !== null) return Math.round(a);
+      if (kind === 'american') return null;
+    }
+    return /^\d+(\.\d+)?$/.test(s) && parseFloat(s) > 1 ? decimalToAmerican(parseFloat(s)) : null;
+  }
+
+  // Rows (array of arrays with a header row first) in picks-log / GreenBook export format, or any
+  // sportsbook CSV with a tournament/event column. A row with no player or odds is still imported
+  // (pick '' / odds null) so the bet is never lost; flagImportGaps marks it.
   function picksFromTable(rows) {
     var errors = [], picks = [];
-    if (!rows.length) return { picks: picks, errors: ['No rows found.'] };
+    if (!rows.length) return { picks: picks, errors: ['No rows found.'], columns: { pick: null, odds: null } };
     var idx = headerIndex(rows[0]);
-    if (idx.pick === undefined || idx.tournament === undefined) {
-      return { picks: picks, errors: ['Header row needs at least Tournament and Pick columns.'] };
+    var columns = { pick: idx.pickHeader || null, odds: idx.oddsHeader || null };
+    if (idx.tournament === undefined) {
+      return { picks: picks, errors: ['Header row needs at least a Tournament (or Event) column.'], columns: columns };
     }
     var get = function (r, k) { return idx[k] === undefined ? '' : String(r[idx[k]] === undefined ? '' : r[idx[k]]).trim(); };
     rows.slice(1).forEach(function (r, n) {
       if (!r.some(function (c) { return String(c).trim(); })) return;
       var line = n + 2;
       var oddsTxt = get(r, 'odds'), closeTxt = get(r, 'closing');
-      var odds = parseAmerican(oddsTxt), closing = parseAmerican(closeTxt);
-      if (oddsTxt && odds === null) { errors.push('Row ' + line + ': odds "' + oddsTxt + '" not understood, skipped.'); return; }
+      var odds = importOdds(oddsTxt, idx.oddsKind), closing = parseAmerican(closeTxt);
+      if (oddsTxt && odds === null) errors.push('Row ' + line + ': odds "' + oddsTxt + '" not understood, left blank (flagged: missing odds).');
       if (closeTxt && closing === null) errors.push('Row ' + line + ': closing odds "' + closeTxt + '" not understood, left blank.');
       var result = normalizeResult(get(r, 'result'));
       if (result === null) { errors.push('Row ' + line + ': result "' + get(r, 'result') + '" not understood, set to pending.'); result = 'pending'; }
       var unitsTxt = get(r, 'units');
       var units = unitsTxt === '' ? 1 : parseFloat(unitsTxt);
       if (!(units > 0)) { errors.push('Row ' + line + ': units "' + unitsTxt + '" not understood, skipped.'); return; }
-      if (!get(r, 'pick')) { errors.push('Row ' + line + ': no pick, skipped.'); return; }
       // GreenBook's own export carries "Profit (units)"; keep it so imported old-sheet
       // results (dead heats, each-way) survive an export -> import round trip.
       var profit = num(get(r, 'profit'));
@@ -359,7 +382,99 @@
         result: result, closing: closing, notes: get(r, 'notes'), order: line,
         pl: result !== 'pending' && profit !== null ? profit : undefined }));
     });
-    return { picks: picks, errors: errors };
+    return { picks: picks, errors: errors, columns: columns };
+  }
+
+  /* ---------- BET99 / Amelco transaction export ----------
+     Columns: ID, Description, Game Provider, Stake Time, Settlement Time, Stake, Payout, Status.
+     Description is only the event or match name: there is NO player, market or odds column.
+     Every row is imported with an empty pick and flagged, never given a fake "BET99 bet".
+     The ID column (ticket number) is never read or stored. */
+  var TX_COLUMNS = ['id', 'description', 'game provider', 'stake time', 'settlement time', 'stake', 'payout', 'status'];
+  function looksLikeTransactionExport(rows) {
+    if (!rows || !rows.length) return false;
+    var keys = rows[0].map(colKey);
+    var have = TX_COLUMNS.filter(function (c) { return keys.indexOf(c) >= 0; }).length;
+    var idx = headerIndex(rows[0]);
+    return have >= 6 && keys.indexOf('description') >= 0 && keys.indexOf('stake') >= 0 && keys.indexOf('payout') >= 0 &&
+      idx.pick === undefined && idx.odds === undefined;
+  }
+  // Same unit rule as the rest of GreenBook: 1u = $100 from December 2026, $20 before (no FX).
+  function unitMoneyFor(date) { return String(date || '') >= '2026-12-01' ? 100 : 20; }
+  function txDate(s) {
+    s = String(s || '').trim();
+    var m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+    m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    return m ? m[3] + '-' + pad(m[1]) + '-' + pad(m[2]) : '';
+  }
+  function picksFromTransactions(rows) {
+    var keys = rows[0].map(colKey), errors = [], picks = [];
+    var at = function (r, k) { var i = keys.indexOf(k); return i < 0 ? '' : String(r[i] === undefined ? '' : r[i]).trim(); };
+    rows.slice(1).forEach(function (r, n) {
+      if (!r.some(function (c) { return String(c).trim(); })) return;
+      var line = n + 2;
+      var stake = num(at(r, 'stake')), payout = num(at(r, 'payout')) || 0;
+      if (!(stake > 0)) { errors.push('Row ' + line + ': stake "' + at(r, 'stake') + '" not understood, skipped.'); return; }
+      var date = txDate(at(r, 'stake time')) || txDate(at(r, 'settlement time'));
+      var st = norm(at(r, 'status')), settled = !!at(r, 'settlement time');
+      var result = /^(won|win|winner|w)$/.test(st) ? 'win' : /^(lost|loss|lose|l)$/.test(st) ? 'loss'
+        : /^(void|voided|cancel+ed|refund(ed)?)$/.test(st) ? 'void' : /^push(ed)?$/.test(st) ? 'push'
+        : /^(open|pending|unsettled|accepted|placed|running)$/.test(st) ? 'pending'
+        : !settled ? 'pending' : payout > stake ? 'win' : payout === stake ? 'push' : 'loss';
+      var money = unitMoneyFor(date);
+      var f = { date: date, tournament: at(r, 'description').replace(/\s+20\d{2}$/, ''), market: 'Other', pick: '',
+        odds: null, book: 'BET99', currency: 'CAD', units: round(stake / money, 4), result: result,
+        stakeAmount: stake, payoutAmount: payout, marketLabel: 'Unknown (export had no market)', order: line,
+        notes: 'BET99 export: CAD$' + stake.toFixed(2) + ' staked. No player or odds in the export.' };
+      if (result === 'win' || result === 'loss' || result === 'push') f.pl = round((payout - stake) / money, 4);
+      // A winner's payout gives the implied price (payout / stake), labelled "implied" in the app.
+      if (result === 'win' && payout > stake) {
+        f.impliedDecimal = round(payout / stake, 2); f.odds = decimalToAmerican(payout / stake); f.oddsSource = 'implied';
+      }
+      picks.push(makePick(f));
+    });
+    return { picks: picks, errors: errors, columns: { pick: null, odds: null }, transactionExport: true };
+  }
+
+  // Mark imported rows that are missing the player and/or odds: needsConfirm + gaps. Returns the counts.
+  function flagImportGaps(picks) {
+    (picks || []).forEach(function (p) {
+      var g = pickGaps(p);
+      if (g.length) { p.needsConfirm = true; p.gaps = g; }
+    });
+    return countGaps(picks);
+  }
+
+  // Plain-English lines for the import report. res = importText(...) result (after flagImportGaps).
+  function importSummary(res) {
+    var c = res.gaps || countGaps(res.picks), n = (res.picks || []).length, out = [];
+    out.push(n + ' imported, ' + c.player + ' need' + (c.player === 1 ? 's' : '') + ' a player, ' + c.odds + ' need' + (c.odds === 1 ? 's' : '') + ' odds.');
+    if (res.transactionExport) {
+      out.push('This looks like a BET99 transaction export (ID, Description, Game Provider, Stake Time, Settlement Time, Stake, Payout, Status). ' +
+        'This export has no player or odds, so every row needs filling in. Use the bet slip/history page for selections.');
+    } else if (res.columns) {
+      out.push(res.columns.pick ? 'Player read from the "' + res.columns.pick + '" column.' : 'No player column found (looked for: ' + PICK_COLUMNS.join(', ') + ').');
+      out.push(res.columns.odds ? 'Odds read from the "' + res.columns.odds + '" column.' : 'No odds column found (looked for: ' + ODDS_COLUMNS.join(', ') + ').');
+    }
+    if (c.any) out.push('Rows missing a player or odds are flagged "Missing ..." and "Needs confirm". Filter Picks by "Missing pick data", tap a row, then Edit.');
+    return out;
+  }
+
+  // Imported book rows that are the same bet as a row already in the book (same book, date within a day,
+  // event, stake money and result) are not added again. Existing rows are never changed by this.
+  function matchExistingBookRows(existing, incoming) {
+    var pool = (existing || []).filter(function (p) { return typeof p.stakeAmount === 'number' && p.book; });
+    var used = {}, remaining = [], already = [];
+    function dayGap(a, b) { return Math.abs(Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 864e5; }
+    (incoming || []).forEach(function (q) {
+      var hit = typeof q.stakeAmount !== 'number' ? null : pool.filter(function (p) {
+        return !used[p.id] && norm(p.book) === norm(q.book) && eventSlug(p.tournament) === eventSlug(q.tournament) &&
+          Math.abs(p.stakeAmount - q.stakeAmount) < 0.005 && p.result === q.result && p.date && q.date && dayGap(p.date, q.date) <= 1;
+      })[0];
+      if (hit) { used[hit.id] = 1; already.push({ incoming: q, existing: hit }); } else remaining.push(q);
+    });
+    return { remaining: remaining, already: already };
   }
 
   // Markdown table -> rows. Ignores the |---|---| separator line and text outside the table.
@@ -528,17 +643,27 @@
     var name = String(opts.name || '');
     var isMd = /\.(md|markdown|txt)$/i.test(name) ||
       (!/\.csv$/i.test(name) && /^\s*\|.*\|.*\|\s*$/m.test(trimmed) && !/^[^|\n]*,[^|\n]*,/.test(trimmed.split('\n')[0]));
+    var res;
     if (isMd) {
-      var md = picksFromTable(parseMarkdownTable(trimmed));
-      md.format = 'picks-log markdown'; return md;
+      res = picksFromTable(parseMarkdownTable(trimmed));
+      res.format = 'picks-log markdown';
+    } else {
+      var rows = parseCSV(trimmed);
+      if (looksLikeLegacy(rows)) {
+        res = picksFromLegacy(rows, opts);
+        res.format = 'old season sheet (' + res.year + ', odds read as ' + res.oddsMode + ')';
+        res.columns = { pick: 'Player', odds: 'Odds' };
+      } else if (looksLikeTransactionExport(rows)) {
+        res = picksFromTransactions(rows);
+        res.format = 'BET99 transaction export';
+      } else {
+        res = picksFromTable(rows);
+        res.format = 'GreenBook CSV';
+      }
     }
-    var rows = parseCSV(trimmed);
-    if (looksLikeLegacy(rows)) {
-      var lg = picksFromLegacy(rows, opts);
-      lg.format = 'old season sheet (' + lg.year + ', odds read as ' + lg.oddsMode + ')'; return lg;
-    }
-    var gb = picksFromTable(rows);
-    gb.format = 'GreenBook CSV'; return gb;
+    // Every imported row is checked with the one shared rule (pickGaps).
+    res.gaps = flagImportGaps(res.picks);
+    return res;
   }
 
   /* ---------- weekly card caption ---------- */
@@ -692,7 +817,8 @@
     picks.forEach(function (p) {
       // Anonymous book rows (BET99 with no player name, truncated screenshot names)
       // must not appear as a fake player or get mixed into a real player's totals.
-      if (isAnonymousPick(p) || isTruncatedPick(p)) return;
+      // Same rule as pickGaps 'player' (placeholders like "TBD" / "Unknown" stay out too).
+      if (isMissingPlayer(p.pick) || isTruncatedPick(p)) return;
       var k = normName(p.pick); if (!k) return;
       (g[k] = g[k] || { name: p.pick, picks: [] }).picks.push(p);
     });
@@ -752,6 +878,62 @@
     if (/^bet\s*99\s*bet$/i.test(raw) || n === 'bet bet' || n === 'bet99 bet') return true;
     if (/^betonline\s*bet$/i.test(raw) || n === 'betonline bet') return true;
     return false;
+  }
+
+  /* ---------- missing pick data (the ONE rule for "no player" / "no odds") ----------
+     Used by the app (pills, filter, banner, edit dialog), the importer and the /api/bets
+     overlay, so a bet can never silently become "BET99 bet" / OTHER again. */
+  var PLACEHOLDER_PLAYERS = ['unknown', 'unknown player', 'tbd', 'tba', 'n/a', 'na', 'none', 'null', 'bet', 'bet99 bet',
+    'betonline bet', 'player', 'pick', 'selection', '?'];
+  // True when a player name is empty, a placeholder ("Unknown", "TBD", "N/A", "-", "BET99 bet"...),
+  // anonymous or truncated ("Tom K…").
+  function isMissingPlayer(name) {
+    var raw = String(name === null || name === undefined ? '' : name).trim();
+    if (!raw || /^[-–—?.\s_]+$/.test(raw)) return true;
+    if (PLACEHOLDER_PLAYERS.indexOf(raw.toLowerCase().replace(/\s+/g, ' ')) >= 0) return true;
+    return isAnonymousPick({ pick: raw });
+  }
+  // A usable price: American (+2000, -118, EVEN) or decimal above 1 (3.5, "26.0").
+  function oddsValue(o) {
+    if (o === null || o === undefined || o === '') return null;
+    if (typeof o === 'number') {
+      if (!isFinite(o) || o === 0) return null;
+      if (Math.abs(o) >= 100) return o;
+      return o > 1 ? decimalToAmerican(o) : null;
+    }
+    var a = parseAmerican(o);
+    if (a !== null) return a;
+    var s = String(o).trim();
+    return /^\d+(\.\d+)?$/.test(s) && parseFloat(s) > 1 ? decimalToAmerican(parseFloat(s)) : null;
+  }
+  // What is missing on a pick: a subset of ['player', 'odds'] (empty array = nothing missing).
+  // Implied odds (BET99 winners: payout / stake) count as present; see oddsAreImplied.
+  function pickGaps(p) {
+    var g = [];
+    if (!p) return ['player', 'odds'];
+    if (isMissingPlayer(p.pick) || isTruncatedPick(p)) g.push('player');
+    if (oddsValue(p.odds) === null) g.push('odds');
+    return g;
+  }
+  function hasPickGaps(p) { return pickGaps(p).length > 0; }
+  function oddsAreImplied(p) { return !!p && p.oddsSource === 'implied' && oddsValue(p.odds) !== null; }
+  // "Missing player" / "Missing odds" / "Missing player + odds" (or '' when nothing is missing).
+  function gapText(gaps) {
+    var g = gaps || [];
+    var pl = g.indexOf('player') >= 0, od = g.indexOf('odds') >= 0;
+    return pl && od ? 'Missing player + odds' : pl ? 'Missing player' : od ? 'Missing odds' : '';
+  }
+  // Counts for a list: { player, odds, both, any }.
+  function countGaps(picks) {
+    var c = { player: 0, odds: 0, both: 0, any: 0 };
+    (picks || []).forEach(function (p) {
+      var g = pickGaps(p), pl = g.indexOf('player') >= 0, od = g.indexOf('odds') >= 0;
+      if (pl) c.player++;
+      if (od) c.odds++;
+      if (pl && od) c.both++;
+      if (pl || od) c.any++;
+    });
+    return c;
   }
 
   function marketFamily(p) {
@@ -966,7 +1148,9 @@
     headshotUrl: headshotUrl, tourOf: tourOf, pickTour: pickTour, currentEvent: currentEvent,
     groupSummary: groupSummary, oddsBand: oddsBand, playerTable: playerTable, seasonSummary: seasonSummary,
     mergeShipped: mergeShipped, eventSlug: eventSlug, namesLikelySame: namesLikelySame,
-    isAnonymousPick: isAnonymousPick, isTruncatedPick: isTruncatedPick, marketFamily: marketFamily, matchRealToEstimate: matchRealToEstimate, inferAnonymousPlayers: inferAnonymousPlayers,
+    isAnonymousPick: isAnonymousPick, isTruncatedPick: isTruncatedPick,
+    isMissingPlayer: isMissingPlayer, oddsValue: oddsValue, pickGaps: pickGaps, hasPickGaps: hasPickGaps,
+    oddsAreImplied: oddsAreImplied, gapText: gapText, countGaps: countGaps, marketFamily: marketFamily, matchRealToEstimate: matchRealToEstimate, inferAnonymousPlayers: inferAnonymousPlayers,
     fixPickName: fixPickName,
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
@@ -976,7 +1160,9 @@
     mergePicks: mergePicks, parseCSV: parseCSV, exportCSV: exportCSV, parseMarkdownTable: parseMarkdownTable,
     picksFromTable: picksFromTable, picksFromLegacy: picksFromLegacy, looksLikeLegacy: looksLikeLegacy,
     detectLegacyOddsMode: detectLegacyOddsMode, legacyOddsToAmerican: legacyOddsToAmerican,
-    importText: importText, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num,
+    importText: importText, importOdds: importOdds, looksLikeTransactionExport: looksLikeTransactionExport,
+    picksFromTransactions: picksFromTransactions, flagImportGaps: flagImportGaps, importSummary: importSummary,
+    matchExistingBookRows: matchExistingBookRows, PICK_COLUMNS: PICK_COLUMNS, ODDS_COLUMNS: ODDS_COLUMNS, caption: caption, fmtUnits: fmtUnits, round: round, norm: norm, num: num,
 
     bundledCopy: bundledCopy,
     resultsEventKey: resultsEventKey, lookupResult: lookupResult, attachResults: attachResults,
