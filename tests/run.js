@@ -799,7 +799,7 @@ test('overlay dedupe: chat + X card of one bet = one row, sources unioned, blank
   assert.strictEqual(b.status, 'merged');
   assert.strictEqual(doc.bets.length, 1);
   assert.deepStrictEqual(doc.bets[0].sources, ['bot-chat', 'bot-x']);
-  assert.strictEqual(doc.bets[0].units, 0.5, 'CAD/USD $10 = 0.5u (1u = $20)');
+  assert.strictEqual(doc.bets[0].units, 0.1, 'CAD/USD $10 = 0.1u (1u = $100)');
   assert.strictEqual(doc.bets[0].book, 'BetOnline');
   assert.strictEqual(doc.bets[0].currency, 'USD');
   assert.strictEqual(doc.bets[0].updatedAt, T1);
@@ -1063,7 +1063,7 @@ test('overlay sport: default golf; an NFL prop (no player, decimal 10.50 -> +950
   assert.strictEqual(nfl.row.player, null, 'player optional outside golf');
   assert.strictEqual(nfl.row.market, 'Example Receiver over 49.5 rec yds', 'non-golf market kept as written');
   assert.strictEqual(nfl.row.week, '2026-11-30');
-  assert.strictEqual(nfl.row.units, 1);
+  assert.strictEqual(nfl.row.units, 0.2, 'USD$20 = 0.2u (1u = $100)');
   // same prop again merges; a golf bet with the same names/odds is a different row (sport in the key)
   assert.strictEqual(OV.upsert(doc, { sport: 'nfl', event: 'KC @ LAR', market: 'example receiver over 49.5 rec yds', odds: '+950', date: '2026-12-04' }, 'bot-chat', T1).status, 'merged');
   assert.strictEqual(OV.upsert(doc, { event: 'KC @ LAR', player: 'Example Receiver', market: 'Outright', odds: 950, date: '2026-12-04' }, 'bot-chat', T1).status, 'created');

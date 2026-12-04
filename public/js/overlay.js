@@ -37,7 +37,9 @@
   // Sportsbook ticket / transaction ids are long digit runs; nothing GreenBook stores needs one.
   var TICKET_RE = /\d{10,}/;
   var BOOK_CURRENCY = { betonline: 'USD', bet99: 'CAD', 'sports interaction': 'CAD', si: 'CAD' };
-  var UNIT_MONEY = 20; // 1u = $20 of the bet's own currency
+  // 1u = $100 of the bet's own currency, no FX conversion: USD at BetOnline, CAD at BET99 and
+  // Sports Interaction are each 100 of that currency per unit.
+  var UNIT_MONEY = 100;
 
   /* ---------- odds ---------- */
 
@@ -214,7 +216,7 @@
       if (!golf && !f.market) errs.push('market is required (it can name the player, e.g. "Example Player over 49.5 rec yds")');
       if ((f.odds === undefined || f.odds === null) && !opts.oddsOptional) errs.push('odds are required (odds, oddsDecimal or oddsRaw)');
     }
-    // Stake given but no units: 1u = $20 of the bet's own currency.
+    // Stake given but no units: 1u = $100 of the bet's own currency (no FX conversion).
     if ((f.units === undefined || f.units === null) && typeof f.stake === 'number' && present.stake) {
       f.units = Math.round(f.stake / UNIT_MONEY * 10000) / 10000; present.units = 1;
     }

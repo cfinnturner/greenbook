@@ -65,8 +65,8 @@ GreenBook, and see the bets Finn adds or edits in the app, with no data-file reb
   Week and Picks tabs, and in the pick dialog, you can **Confirm**, **Edit** or **Delete** it. The
   Picks tab also has a *Needs confirm* filter.
 - A bet with **no stake** (X cards often have none) shows *no stake* and stays **out of unit and P/L
-  totals** until you add units. If a bot sends a stake in money, units = stake ÷ $20 (1u = $20 of the
-  bet's own currency).
+  totals** until you add units. If a bot sends a stake in money, units = stake ÷ $100 (1u = $100 of the
+  bet's own currency, no FX).
 - A missing **book** stays blank. It fills in by itself when a later book import matches the bet.
 - With a write key saved, everything you add, edit, confirm or delete in the app is also sent to the
   overlay (source `app`). Without a key the app behaves exactly as before: your changes stay in this
