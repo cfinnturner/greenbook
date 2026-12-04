@@ -1,0 +1,11 @@
+{
+  "name": "greenbook",
+  "private": true,
+  "description": "GreenBook: a yardage book for golf picks. Static site plus one Netlify Function (/api/bets).",
+  "scripts": {
+    "test": "node tests/run.js"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}

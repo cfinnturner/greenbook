@@ -1,4 +1,6 @@
-/* GreenBook UI. Data is saved only in this browser (localStorage). No server, no accounts. */
+/* GreenBook UI. Data is saved in this browser (localStorage). The only server call is the site's own
+   /api/bets overlay (bot-recorded bets): read on load and when the tab comes back; written only
+   when a write key is saved on the Data tab. No accounts. Offline / no function = localStorage only. */
 (function () {
   'use strict';
   var GB = window.GB;
@@ -97,9 +99,15 @@
 
   /* ---------- scoping: estimates toggle + tour switch ---------- */
   function tourOfPick(p) { return GB.pickTour(p, RULES); }
+  // GreenBook shows and totals Finn's golf bets only. Picks without bettor / sport (all the
+  // baked history) count as Finn / golf. Other bettors and sports may sit in the overlay later.
+  function inScope(p) {
+    var b = String(p.bettor || 'Finn').trim().toLowerCase(), s = String(p.sport || 'golf').trim().toLowerCase();
+    return b === 'finn' && s === 'golf';
+  }
   function basePicks() {
     var inc = state.settings.includeEstimates;
-    return state.picks.filter(function (p) { return inc || p.source !== 'x-estimate'; });
+    return state.picks.filter(function (p) { return (inc || p.source !== 'x-estimate') && inScope(p); });
   }
   function scoped() {
     var t = state.settings.tour;
@@ -150,8 +158,17 @@
   function bolPill() { return '<span class="bol" title="' + esc(BOL_TITLE) + '">BetOnline</span>'; }
   function siPill() { return '<span class="si" title="' + esc(SI_TITLE) + '">SI</span>'; }
   function inferredPill() { return '<span class="inferred" title="Player name inferred from a matching X-card pick (not on the BET99 export)">inferred</span>'; }
+  function ncPill(p) {
+    var from = (p.sources || []).filter(function (s) { return s !== 'app'; }).join(', ') || 'a bot';
+    return '<span class="nc" title="' + esc('Recorded by ' + from + '. Check it, then Confirm, Edit or Delete.') + '">Needs confirm</span>';
+  }
+  function noStakePill() { return '<span class="nostake" title="No stake yet: left out of unit and P/L totals until you add units">no stake</span>'; }
   function sourcePills(p) {
     if (!p) return '';
+    var extra = (p.needsConfirm ? ' ' + ncPill(p) : '') + (GB.hasNoStake(p) ? ' ' + noStakePill() : '');
+    return basePills(p) + extra;
+  }
+  function basePills(p) {
     if (p.source === 'bet99') return ' ' + b99Pill() + (p.inferred || p.resolvedHow ? ' ' + inferredPill() : '');
     if (p.source === 'betonline') return ' ' + bolPill();
     if (p.source === 'sports-interaction') return ' ' + siPill() + (p.freeBet ? ' <span class="est" title="Free bet: stake did not cost cash">free</span>' : '');
@@ -247,9 +264,18 @@
     if (ui.weekKey) { var e = evs.filter(function (x) { return x.key === ui.weekKey; })[0]; if (e) return e; }
     return homeInfo(evs).event;
   }
+  // Confirm / Edit / Delete for bot-recorded rows that still need Finn's OK.
+  function confirmActions(p, klass) {
+    if (!p.needsConfirm) return '';
+    var id = esc(p.id);
+    return '<div class="' + klass + '">' +
+      '<button type="button" class="btn btn-ink btn-sm" data-act="confirm" data-id="' + id + '">Confirm</button>' +
+      '<button type="button" class="btn btn-sm" data-act="edit" data-id="' + id + '">Edit</button>' +
+      '<button type="button" class="btn btn-danger btn-sm" data-act="delete" data-id="' + id + '">Delete</button></div>';
+  }
   function pickCard(p) {
     var pl = GB.pickProfit(p), st = p.result === 'win' ? 'win' : p.result === 'loss' ? 'loss' : p.result === 'pending' ? 'pending' : 'other';
-    return '<article class="pcard ' + st + '"><button type="button" data-id="' + esc(p.id) + '">' +
+    return '<article class="pcard ' + st + (p.needsConfirm ? ' needs-confirm' : '') + '"><button type="button" data-id="' + esc(p.id) + '">' +
       shot(p) +
       '<div class="pc-main">' +
         '<div class="pc-bar"><span class="pc-name">' + esc(p.pick) + '</span><span class="pc-tag">' + esc(p.market) + '</span></div>' +
@@ -259,8 +285,8 @@
           '<div><dt>Stake</dt><dd>' + esc(GB.fmtUnits(p.units)) + '</dd></div>' +
           '<div><dt>Finish</dt><dd>' + esc(finishText(p)) + '</dd></div>' +
           (sgText(p) ? '<div><dt>SG</dt><dd>' + esc(sgText(p)) + '</dd></div>' : '') +
-          '<div><dt>P/L</dt><dd class="' + cls(pl) + '">' + (p.result === 'pending' ? 'Open' : units(pl, true)) + '</dd></div>' +
-        '</dl></div></button></article>';
+          '<div><dt>P/L</dt><dd class="' + cls(pl) + '">' + (p.result === 'pending' ? 'Open' : GB.hasNoStake(p) ? '–' : units(pl, true)) + '</dd></div>' +
+        '</dl></div></button>' + confirmActions(p, 'pc-actions') + '</article>';
   }
   function renderWeek() {
     var evs = scopedEvents(), info = homeInfo(evs), e = weekEvent(evs);
@@ -312,13 +338,14 @@
     return sorted(scoped()).filter(function (p) {
       if (ui.filter === 'pending' && p.result !== 'pending') return false;
       if (ui.filter === 'settled' && p.result === 'pending') return false;
+      if (ui.filter === 'confirm' && !p.needsConfirm) return false;
       return !q || GB.norm(p.pick + ' ' + p.tournament + ' ' + p.market).indexOf(q) >= 0;
     });
   }
   function resultText(p) {
     if (p.result === 'pending') return '<span class="tag pending">Pending</span>';
     var pl = GB.pickProfit(p);
-    return '<span class="tag ' + p.result + '">' + p.result + '</span> <span class="' + cls(pl) + '">' + units(pl, true) + '</span>';
+    return '<span class="tag ' + p.result + '">' + p.result + '</span> <span class="' + cls(pl) + '">' + (GB.hasNoStake(p) ? '–' : units(pl, true)) + '</span>';
   }
   function renderPicks() {
     var list = filteredPicks();
@@ -328,7 +355,7 @@
         '<span class="p-name">' + esc(p.pick) + sourcePills(p) + '</span>' +
         '<span class="p-odds">' + esc(oddsText(p)) + ' · ' + esc(GB.fmtUnits(p.units)) + '</span>' +
         '<span class="p-meta">' + esc(p.market) + ' · ' + esc(p.tournament) + ' · ' + esc(niceDate(p.date)) + (p.book ? ' · ' + esc(p.book) : '') + (finishBits(p) ? ' · ' + esc(finishBits(p)) : '') + '</span>' +
-        '<span class="p-res">' + resultText(p) + '</span></button></li>';
+        '<span class="p-res">' + resultText(p) + '</span></button>' + confirmActions(p, 'row-acts') + '</li>';
     }).join('');
     $('#picks-empty').hidden = scoped().length > 0;
     $('#btn-more').hidden = list.length <= ui.limit;
@@ -430,6 +457,7 @@
     if (nBol) bits.push(nBol + ' ' + bolPill() + ' real bets (USD).');
     if (nSi) bits.push(nSi + ' ' + siPill() + ' real bets (CAD).');
     if (n99 || nBol || nSi) bits.push('1u = $20 in the currency of the book (USD or CAD).');
+    if (s.noStake) bits.push(s.noStake + ' bot-recorded bet' + (s.noStake === 1 ? ' has' : 's have') + ' no stake yet and ' + (s.noStake === 1 ? 'is' : 'are') + ' left out of units and P/L until you add units.');
     if (state.settings.includeEstimates) {
       bits.push(nEst
         ? nEst + ' unmatched ' + estPill() + ' picks remain from X betting cards. Turn them off under Data.'
@@ -514,6 +542,7 @@
     renderWeek(); renderEvents(); renderPicks();
     if (current() === 'stats') renderStats();
     if (current() === 'card') renderCard();
+    renderSync();
     var names = {};
     state.picks.forEach(function (p) { names[p.tournament] = 1; });
     $('#tournament-list').innerHTML = Object.keys(names).slice(-80).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
@@ -529,6 +558,142 @@
     window.scrollTo(0, 0);
   }
 
+  /* ---------- auto-record overlay sync (/api/bets) ----------
+     Reads are public. Writes need the write key, which is kept only in this browser's
+     localStorage (KEY_STORE) and sent only in the X-GreenBook-Key header to this site.
+     Changes made with a key go into a small queue so they survive being offline. */
+  var OV = window.GBOverlay || null;
+  var KEY_STORE = 'greenbook.writeKey', SYNC_STORE = 'greenbook.sync';
+  var sync = loadSync();
+  var net = { fetching: false, flushing: null, lastFetch: 0, reachable: null, error: '' };
+
+  function loadSync() {
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(SYNC_STORE) || 'null'); } catch (e) { d = null; }
+    d = d && typeof d === 'object' ? d : {};
+    if (!Array.isArray(d.queue)) d.queue = [];
+    if (!d.localEdits || typeof d.localEdits !== 'object') d.localEdits = {};
+    if (!d.localDeletes || typeof d.localDeletes !== 'object') d.localDeletes = {};
+    return d;
+  }
+  function saveSync() { try { localStorage.setItem(SYNC_STORE, JSON.stringify(sync)); } catch (e) { /* storage full: sync state only */ } }
+  function writeKey() { try { return localStorage.getItem(KEY_STORE) || ''; } catch (e) { return ''; } }
+  function canSync() { return !!(OV && window.fetch && /^https?:$/.test(location.protocol)); }
+  function nowIso() { return new Date().toISOString(); }
+  function toBet(p) { return OV ? OV.pickToBet(p) : null; }
+  function markEdited(id) { sync.localEdits[id] = nowIso(); delete sync.localDeletes[id]; saveSync(); }
+
+  // One request to /api/bets. Resolves { status, data } or { notApi: true } (static server, 404 page...).
+  function api(method, body) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 10000) : null;
+    var headers = { Accept: 'application/json' };
+    if (body !== undefined) { headers['Content-Type'] = 'application/json'; headers['X-GreenBook-Key'] = writeKey(); }
+    return fetch('/api/bets', { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) {
+        if (!/json/i.test(r.headers.get('content-type') || '')) return { status: r.status, notApi: true };
+        return r.json().then(function (d) { return { status: r.status, data: d }; }, function () { return { status: r.status, notApi: true }; });
+      })
+      .then(function (res) { if (timer) clearTimeout(timer); return res; }, function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+
+  // Merge overlay rows into the book. fromPush: rows the server just returned for our own change.
+  function applyRows(rows, fromPush) {
+    var res = OV.applyOverlay(state.picks, rows, fromPush ? {} : { localEdits: sync.localEdits, localDeletes: sync.localDeletes });
+    state.picks = withResults(res.picks);
+    // Rows that match a baked real-book bet are hidden (not counted twice). Tell the server once.
+    if (!fromPush && writeKey()) {
+      res.matched.forEach(function (m) {
+        if (m.row.matchedImport && (m.row.book || !m.real.book)) return;
+        if (sync.queue.some(function (op) { return op.match === m.row.id; })) return;
+        queueOp({ source: 'app', bet: { id: m.row.id, bettor: 'Finn', sport: 'golf', matchedImport: true, book: m.row.book || m.real.book || null } }, m.row.id, m.row.id);
+      });
+    }
+    return res;
+  }
+
+  function queueOp(body, id, matchId) {
+    if (sync.queue.length >= 500) sync.queue.shift();
+    sync.queue.push({ at: nowIso(), id: id, match: matchId || undefined, body: body });
+    saveSync();
+  }
+
+  // Record an app change on the server (only when a write key is saved; otherwise local only, as before).
+  function pushChange(body, id) {
+    if (!canSync() || !writeKey() || !body) return;
+    queueOp(body, id);
+    flushQueue().then(function (changed) { if (changed) { save(); renderAll(); } });
+  }
+
+  // Send queued changes in order. Resolves true when the book changed.
+  function flushQueue() {
+    if (net.flushing) return net.flushing;
+    if (!canSync() || !writeKey() || !sync.queue.length) return Promise.resolve(false);
+    var changed = false;
+    function next() {
+      if (!sync.queue.length) return Promise.resolve();
+      var op = sync.queue[0];
+      return api('POST', op.body).then(function (r) {
+        if (r.notApi) { net.reachable = false; return; }
+        net.reachable = true;
+        if (r.status === 200 && r.data && r.data.ok) {
+          sync.queue.shift();
+          if (sync.localEdits[op.id] && sync.localEdits[op.id] <= op.at) delete sync.localEdits[op.id];
+          applyRows((r.data.bets || []).filter(Boolean), true); changed = true;
+          net.error = ''; saveSync();
+          return next();
+        }
+        if (r.status === 401) { net.error = 'Write key rejected. Paste the right key below.'; return; }
+        if (r.status === 503) { net.error = 'Writes are turned off on the server (GREENBOOK_WRITE_KEY is not set in Netlify).'; return; }
+        if (r.status === 409 || r.status === 429 || r.status >= 500) { net.error = 'Server busy; changes will be sent later.'; return; }
+        // 400 / 404 / 413: this change can never be accepted. Drop it so the queue keeps moving.
+        sync.queue.shift(); saveSync();
+        net.error = 'One change was not accepted by the server: ' + ((r.data && r.data.error) || ('HTTP ' + r.status)) + '. It is still saved in this browser.';
+        return next();
+      }, function () { net.reachable = false; });
+    }
+    net.flushing = next().then(function () { net.flushing = null; renderSync(); return changed; });
+    return net.flushing;
+  }
+
+  // Pull the overlay (after sending anything queued). Silent when offline or there is no function.
+  function fetchOverlay(force) {
+    if (!canSync() || net.fetching) return Promise.resolve();
+    if (!force && Date.now() - net.lastFetch < 15000) return Promise.resolve();
+    net.fetching = true; net.lastFetch = Date.now();
+    return flushQueue().then(function () { return api('GET'); }).then(function (r) {
+      if (r.notApi || r.status !== 200 || !r.data || !Array.isArray(r.data.bets)) { net.reachable = false; return; }
+      net.reachable = true;
+      var applied = applyRows(r.data.bets, false);
+      sync.lastSync = nowIso();
+      sync.rows = r.data.bets.filter(function (b) { return b && !b.deleted && OV.inDefaultScope(b); }).length;
+      sync.otherRows = applied.otherScope;
+      saveSync(); save(); renderAll();
+      if (sync.queue.length) return flushQueue().then(function (changed) { if (changed) { save(); renderAll(); } });
+    }).catch(function () { net.reachable = false; })
+      .then(function () { net.fetching = false; renderSync(); });
+  }
+
+  function renderSync() {
+    var el = $('#sync-status');
+    if (!el) return;
+    var key = writeKey(), bits = [];
+    var nc = state.picks.filter(function (p) { return p.needsConfirm; }).length;
+    $('#write-key').placeholder = key ? 'Key saved (hidden)' : 'Paste the write key';
+    $('#btn-key-forget').disabled = !key;
+    if (!canSync()) bits.push('Sync is off here (open the site over http or https to sync). Everything stays in this browser.');
+    else if (net.reachable === false) bits.push('Overlay not reachable right now (offline, or no server function here). Using this browser only.');
+    else if (sync.lastSync) bits.push('Overlay checked ' + new Date(sync.lastSync).toLocaleString() + ': ' + (sync.rows || 0) + ' golf bet' + (sync.rows === 1 ? '' : 's') + ' of yours' +
+      (sync.otherRows ? ' (plus ' + sync.otherRows + ' for other bettors or sports, stored but not shown here)' : '') + '.');
+    else bits.push('Checking the overlay…');
+    if (nc) bits.push(nc + ' need' + (nc === 1 ? 's' : '') + ' confirm.');
+    bits.push(key ? 'Write key saved: your adds, edits, confirms and deletes are sent to the overlay.' : 'No write key: read-only, your changes stay in this browser.');
+    if (sync.queue.length) bits.push(sync.queue.length + ' change' + (sync.queue.length === 1 ? '' : 's') + ' waiting to send.');
+    if (net.error) bits.push(net.error);
+    el.textContent = bits.join(' ');
+  }
+
   /* ---------- pick dialog ---------- */
   var form = $('#pick-form'), dlg = $('#pick-dialog');
   form.elements.market.innerHTML = GB.MARKETS.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join('');
@@ -537,6 +702,7 @@
     ui.editing = p ? p.id : null;
     $('#dlg-title').textContent = p ? 'Edit pick' : 'Add pick';
     $('#btn-delete').hidden = !p;
+    $('#btn-confirm').hidden = !(p && p.needsConfirm);
     $('#form-error').textContent = '';
     var f = form.elements, last = sorted(state.picks)[0];
     var now = new Date(), today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -545,7 +711,7 @@
     f.market.value = p ? p.market : 'Outright';
     f.pick.value = p ? p.pick : '';
     f.odds.value = p ? GB.formatAmerican(p.odds) : '';
-    f.units.value = p ? p.units : 1;
+    f.units.value = p ? (p.units === null ? '' : p.units) : 1;
     f.book.value = p ? p.book : '';
     f.link.value = p ? p.link : '';
     f.result.value = p ? p.result : 'pending';
@@ -560,6 +726,8 @@
     if (p && p.source === 'bet99') msg.push('This is a real BET99 bet. The export had no player name. Winner odds are implied from the payout. Saving an edit turns it into your own pick.');
     if (p && p.source === 'betonline') msg.push('This is a real BetOnline bet. Saving an edit turns it into your own pick.');
     if (p && p.source === 'sports-interaction') msg.push('This is a real Sports Interaction bet' + (p.freeBet ? ' (free bet: the stake did not cost cash)' : '') + '. Saving an edit turns it into your own pick.');
+    if (p && p.needsConfirm) msg.push('Recorded by ' + ((p.sources || []).filter(function (s) { return s !== 'app'; }).join(' and ') || 'a bot') + '. Check it, then press Save & confirm.');
+    if (p && GB.hasNoStake(p)) msg.push('No stake yet: this bet stays out of unit and P/L totals until you add units.');
     note.hidden = !msg.length; note.textContent = msg.join(' ');
     dlg.showModal();
     setTimeout(function () { (p ? f.result : f.pick).focus(); }, 0);
@@ -571,40 +739,87 @@
     if (!ui.editing && o !== null && o >= 5000 && form.elements.units.value === '1') form.elements.units.value = '0.5';
   });
 
-  form.addEventListener('submit', function (ev) {
-    ev.preventDefault();
+  // Save the dialog. confirmIt = "Save & confirm" on a bot-recorded row.
+  function savePick(confirmIt) {
     var f = form.elements, err = '';
     var odds = GB.parseAmerican(f.odds.value), closing = f.closing.value.trim() ? GB.parseAmerican(f.closing.value) : null;
     var u = parseFloat(f.units.value);
+    var cur = ui.editing ? pickById(ui.editing) : null;
+    // A bot row with no stake may be saved with Units left blank (it stays out of totals).
+    var keepNoStake = !f.units.value.trim() && cur && cur.units === null && !confirmIt;
     if (!f.tournament.value.trim()) err = 'Add the tournament.';
     else if (!f.pick.value.trim()) err = 'Add the pick (player).';
     else if (odds === null) err = 'Odds taken must be American, like +2000 or -118.';
     else if (f.closing.value.trim() && closing === null) err = 'Closing odds must be American, like +1600 or -125.';
-    else if (!(u > 0)) err = 'Units must be more than 0.';
+    else if (!keepNoStake && !(u > 0)) err = confirmIt && !f.units.value.trim() ? 'Add the units, then press Save & confirm.' : 'Units must be more than 0.';
     else if (f.link.value.trim() && !safeUrl(f.link.value.trim())) err = 'Link must start with http:// or https://';
     if (err) { $('#form-error').textContent = err; return; }
+    if (keepNoStake) u = null;
     var data = { date: f.date.value, tournament: f.tournament.value, market: f.market.value, pick: f.pick.value, odds: odds,
       units: u, book: f.book.value, link: f.link.value, result: f.result.value, closing: closing, notes: f.notes.value };
+    var p;
     if (ui.editing) {
-      var p = state.picks.filter(function (x) { return x.id === ui.editing; })[0];
+      p = cur;
       if (p) {
         if (typeof p.pl === 'number' && (p.result !== data.result || p.odds !== odds || p.units !== u)) delete p.pl;
         Object.keys(data).forEach(function (k) { p[k] = k === 'tournament' || k === 'pick' || k === 'book' || k === 'link' || k === 'notes' ? String(data[k]).trim() : data[k]; });
         // An edited estimate becomes the user's own pick (kept on reload, counted even with estimates off).
         if (p.source === 'x-estimate') { p.source = 'edited-estimate'; p.fromEstimate = p.id; p.id = 'u' + p.id; }
       if (p.source === 'bet99' || p.source === 'betonline' || p.source === 'sports-interaction') { p.fromBook = p.id; p.source = 'edited-' + p.source; p.id = 'u' + p.id; }
+        if (confirmIt) { p.needsConfirm = false; p.confirmedAt = nowIso(); }
       }
     } else {
-      state.picks.push(GB.makePick(data));
+      p = GB.makePick(data);
+      state.picks.push(p);
+    }
+    if (p) {
+      markEdited(p.id);
+      if (confirmIt) pushChange({ action: 'confirm', id: p.id, source: 'app', bet: toBet(p) }, p.id);
+      else pushChange({ source: 'app', bet: toBet(p) }, p.id);
     }
     save(); dlg.close(); renderAll();
-  });
+  }
+  form.addEventListener('submit', function (ev) { ev.preventDefault(); savePick(false); });
+  $('#btn-confirm').addEventListener('click', function () { savePick(true); });
   $('#btn-cancel').addEventListener('click', function () { dlg.close(); });
   $('#btn-delete').addEventListener('click', function () {
     if (!ui.editing || !confirm('Delete this pick?')) return;
-    state.picks = state.picks.filter(function (x) { return x.id !== ui.editing; });
-    save(); dlg.close(); renderAll();
+    deletePick(ui.editing);
+    dlg.close(); renderAll();
   });
+
+  function deletePick(id) {
+    var p = pickById(id);
+    state.picks = state.picks.filter(function (x) { return x.id !== id; });
+    if (p) {
+      sync.localDeletes[id] = nowIso(); saveSync();
+      pushChange({ action: 'delete', id: id, source: 'app', bet: toBet(p) }, id);
+    }
+    save();
+  }
+  // Quick Confirm on a card: needs units first (a no-stake bet opens the dialog instead).
+  function confirmPick(p) {
+    if (GB.hasNoStake(p)) {
+      openPick(p);
+      $('#form-error').textContent = 'Add the units, then press Save & confirm.';
+      return;
+    }
+    p.needsConfirm = false; p.confirmedAt = nowIso();
+    markEdited(p.id);
+    pushChange({ action: 'confirm', id: p.id, source: 'app' }, p.id);
+    save(); renderAll();
+  }
+  // Confirm / Edit / Delete buttons on Week cards and Picks rows. Returns true when handled.
+  function rowAction(e) {
+    var a = e.target.closest('button[data-act]');
+    if (!a) return false;
+    var p = pickById(a.dataset.id);
+    if (!p) return true;
+    if (a.dataset.act === 'edit') openPick(p);
+    else if (a.dataset.act === 'confirm') confirmPick(p);
+    else if (a.dataset.act === 'delete' && confirm('Delete this pick?')) { deletePick(p.id); renderAll(); }
+    return true;
+  }
 
   /* ---------- import / export ---------- */
   function report(html) { var r = $('#import-report'); r.innerHTML = html; r.hidden = false; }
@@ -624,13 +839,18 @@
       var res = GB.importText(await file.text(), { oddsMode: oddsMode, name: file.name });
       batches.push(res);
     }
-    var lines = [], errors = [], totals = { added: 0, updated: 0, unchanged: 0 };
+    var lines = [], errors = [], totals = { added: 0, updated: 0, unchanged: 0, matched: 0 };
     batches.forEach(function (b) {
       if (b.skipped) { lines.push('Skipped sheet “' + esc(b.name) + '” (not a season sheet).'); return; }
-      var m = GB.mergePicks(state.picks, b.picks);
+      // Rows that match a bot-recorded overlay bet fill that bet in (book, units, result) instead of
+      // being added a second time.
+      var mi = OV ? OV.matchImports(state.picks, b.picks) : { remaining: b.picks, matched: [] };
+      mi.matched.forEach(function (p) { markEdited(p.id); pushChange({ source: 'app', bet: toBet(p) }, p.id); });
+      var m = GB.mergePicks(state.picks, mi.remaining);
       state.picks = m.picks;
-      totals.added += m.added; totals.updated += m.updated; totals.unchanged += m.unchanged;
-      lines.push(esc(b.format) + ': ' + b.picks.length + ' rows → ' + m.added + ' new, ' + m.updated + ' updated, ' + m.unchanged + ' already here.');
+      totals.added += m.added; totals.updated += m.updated; totals.unchanged += m.unchanged; totals.matched += mi.matched.length;
+      lines.push(esc(b.format) + ': ' + b.picks.length + ' rows → ' + m.added + ' new, ' + m.updated + ' updated, ' + m.unchanged + ' already here' +
+        (mi.matched.length ? ', ' + mi.matched.length + ' matched a bot-recorded bet (not counted twice)' : '') + '.');
       errors = errors.concat(b.errors || []);
     });
     save(); renderAll();
@@ -668,6 +888,8 @@
     if (!fresh.length) { report('No bundled data found in this copy of the app.'); return; }
     if (!confirm('This replaces the picks in this browser with the bundled 2022–2026 history' + (allReal().length ? ' plus real book bets' : '') + (state.settings.includeEstimates ? ' plus unmatched X-card estimates' : '') + '. Your later edits in this browser will be lost. Continue?')) return;
     state.picks = fresh; state.settings.shipped = SHIPPED; ui.openEvent = null; ui.weekKey = null; save(); renderAll();
+    sync.localEdits = {}; sync.localDeletes = {}; saveSync();
+    fetchOverlay(true); // bot-recorded and synced bets come back from the overlay
     report('Restored the bundled history: ' + fresh.length + ' picks.');
   });
   $('#opt-estimates').addEventListener('change', function (e) {
@@ -728,10 +950,12 @@
   $('#btn-add').addEventListener('click', function () { openPick(null); });
   function pickById(id) { return state.picks.filter(function (p) { return p.id === id; })[0]; }
   $('#pick-list').addEventListener('click', function (e) {
+    if (rowAction(e)) return;
     var b = e.target.closest('button[data-id]');
     if (b) openPick(pickById(b.dataset.id));
   });
   $('#week-cards').addEventListener('click', function (e) {
+    if (rowAction(e)) return;
     var b = e.target.closest('button[data-id]');
     if (b) openPick(pickById(b.dataset.id));
   });
@@ -772,5 +996,34 @@
     renderStats();
   });
 
+  /* ---------- write key (Data tab) ---------- */
+  $('#btn-key-save').addEventListener('click', function () {
+    var input = $('#write-key'), v = input.value.trim();
+    if (!v) { net.error = 'Paste the key first.'; renderSync(); return; }
+    try { localStorage.setItem(KEY_STORE, v); } catch (e) { net.error = 'Could not save the key in this browser.'; renderSync(); return; }
+    input.value = '';
+    net.error = '';
+    if (!canSync()) { renderSync(); return; }
+    // Check the key without changing anything: an empty write is refused AFTER the key check.
+    api('POST', { bets: [] }).then(function (r) {
+      if (r.notApi) net.error = 'Key saved. The overlay is not reachable here, so it could not be checked.';
+      else if (r.status === 401) net.error = 'Key saved, but the server rejected it. Check it and paste again.';
+      else if (r.status === 503) net.error = 'Key saved, but writes are turned off on the server (GREENBOOK_WRITE_KEY is not set in Netlify).';
+      else net.error = 'Key accepted.';
+    }, function () { net.error = 'Key saved. Offline, so it could not be checked yet.'; })
+      .then(function () { renderSync(); return fetchOverlay(true); });
+  });
+  $('#btn-key-forget').addEventListener('click', function () {
+    try { localStorage.removeItem(KEY_STORE); } catch (e) { /* ignore */ }
+    $('#write-key').value = '';
+    net.error = 'Key forgotten in this browser. Changes now stay here only.';
+    renderSync();
+  });
+  $('#btn-sync').addEventListener('click', function () { fetchOverlay(true); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') fetchOverlay(false);
+  });
+
   renderAll();
+  fetchOverlay(true);
 })();
