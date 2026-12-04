@@ -231,11 +231,17 @@ odds, it is updated instead.
 
 ## Real book bets (BET99, BetOnline, Sports Interaction)
 
-GreenBook keeps the ledger in **units**, not dollars. **1u = $20 of the bet's own currency**
-(USD at BetOnline, CAD at BET99 and Sports Interaction). That matches overlapping 2026-sheet
-rows on both sides (for example Truist Championship, Gary Woodland +8000 at USD$12.50 = 0.625u,
-and Sports Interaction / sheet Tom Kim at the CJ Cup Byron Nelson, CAD$25 = 1.25u). Converting
-CAD at an FX rate would desync the sheet, so units are not FX-adjusted.
+GreenBook keeps the ledger in **units**, not dollars. **1u = $100 from December 2026.** Bets
+before then are counted at **1u = $20 in the book's currency** (USD at BetOnline, CAD at BET99 and
+Sports Interaction). No FX.
+
+Why the bundled book files use $20: that matches overlapping 2026-sheet rows on both sides (for
+example Truist Championship, Gary Woodland +8000 at USD$12.50 = 0.625u, and Sports Interaction /
+sheet Tom Kim at the CJ Cup Byron Nelson, CAD$25 = 1.25u). Converting CAD at an FX rate would
+desync the sheet, so units are not FX-adjusted. Those files stay at $20.
+
+From December 2026, new bets use 1u = $100 of the bet's own currency, again with no FX. That
+includes the auto-record overlay: when a bot sends a stake in money, units = stake ÷ $100.
 
 An X-card estimate is replaced only when a real book row matches that pick (same event, and
 the same player when the book shows one). Unmatched estimates stay; real bets that were not
