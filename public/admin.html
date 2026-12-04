@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2F4A3A">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin · GreenBook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/styles.css">
+<link rel="stylesheet" href="/css/bettors.css">
+</head>
+<body>
+<header class="band">
+  <div class="band-in">
+    <div>
+      <a class="brand-link" href="/"><span class="brand">GreenBook</span></a>
+      <p class="tagline">Admin · tracked bettors</p>
+    </div>
+  </div>
+</header>
+
+<div class="page bt-page">
+  <main>
+    <!-- 0. write key -->
+    <section class="ad-section" id="key-box">
+      <h2>Write key</h2>
+      <p class="muted">Paste the GreenBook write key (the same one as the Data tab). It is kept only in this browser.</p>
+      <div class="ad-row">
+        <label class="field"><span>Write key</span><input type="password" id="key-input" autocomplete="off" spellcheck="false" placeholder="Paste the write key"></label>
+        <button type="button" class="btn btn-ink" id="key-save">Save key</button>
+        <button type="button" class="btn" id="key-forget">Forget key</button>
+      </div>
+      <p class="ad-msg" id="key-msg" role="status"></p>
+    </section>
+
+    <div id="admin-main" hidden>
+      <!-- 1. bettor picker + profile -->
+      <section class="ad-section">
+        <h2>Bettor</h2>
+        <div class="ad-row">
+          <label class="field"><span>Pick a bettor</span><select id="bettor-pick"></select></label>
+        </div>
+        <p class="ad-links" id="bettor-links"></p>
+        <form id="profile-form" autocomplete="off" novalidate>
+          <div class="grid">
+            <label class="field"><span>Id (in the address, like pat-mayo)</span><input name="id" required></label>
+            <label class="field"><span>Name</span><input name="name" required></label>
+            <label class="field"><span>X handle (without @)</span><input name="handle" required></label>
+            <label class="field"><span>X profile link</span><input name="profileUrl" placeholder="https://x.com/handle"></label>
+            <label class="field wide"><span>Profile picture link (pbs.twimg.com)</span><input name="imageUrl" placeholder="https://pbs.twimg.com/profile_images/…"></label>
+            <label class="field wide"><span>Unit note (up to 200 characters, no dollars)</span><input name="unitNote" maxlength="200"></label>
+            <label class="field"><span>Default stake mode</span>
+              <select name="defaultStakeMode"><option value="to-win">To win (units to win)</option><option value="risk">Risk (units risked)</option></select></label>
+            <label class="field"><span>Assume units to win if none stated (blank = No units)</span><input name="assumeToWin" inputmode="decimal" placeholder="1"></label>
+            <label class="toggle"><input type="checkbox" name="active" checked> Active (shown on public pages)</label>
+          </div>
+          <div class="actions"><button type="submit" class="btn btn-ink">Save profile</button></div>
+          <p class="ad-msg" id="profile-msg" role="status"></p>
+        </form>
+      </section>
+
+      <!-- 2. quick add / edit pick -->
+      <section class="ad-section">
+        <h2 id="pick-title">Add a pick</h2>
+        <form id="pick-form" autocomplete="off" novalidate>
+          <input type="hidden" name="editId">
+          <div class="grid">
+            <label class="field"><span>Bettor</span><select name="bettor"></select></label>
+            <label class="field"><span>Date</span><input name="date" type="date" required></label>
+            <label class="field"><span>Event</span><input name="event" required placeholder="Hero World Challenge"></label>
+            <label class="field"><span>Player</span><input name="player" required></label>
+            <label class="field"><span>Market</span><select name="market"></select></label>
+            <div class="ad-row">
+              <label class="field"><span>Odds written as</span>
+                <select name="oddsMode"><option value="american">American (+1400)</option><option value="decimal">Decimal (15.0)</option><option value="raw">X card (1500 = 15.00)</option></select></label>
+              <label class="field"><span>Odds</span><input name="odds" required inputmode="decimal"></label>
+            </div>
+            <label class="field"><span>Stake mode</span>
+              <select name="stakeMode"><option value="risk">Risk</option><option value="to-win">To win</option></select></label>
+            <label class="field"><span id="stake-label">Units to win (blank = assumed 1u to win)</span><input name="amount" inputmode="decimal"></label>
+            <label class="toggle"><input type="checkbox" name="noUnits"> No units (leave out of totals)</label>
+            <label class="field"><span>Source</span>
+              <select name="sourceType"><option value="x">X post</option><option value="newsletter">Newsletter</option><option value="other">Other</option></select></label>
+            <label class="field"><span>Source link (required for X posts)</span><input name="sourceUrl" placeholder="https://x.com/…/status/…"></label>
+            <label class="field"><span>Source label (shown when there is no link)</span><input name="sourceLabel" maxlength="40" placeholder="Newsletter"></label>
+            <label class="field"><span>Result</span>
+              <select name="result"><option value="pending">Pending</option><option value="win">Win</option><option value="loss">Loss</option><option value="push">Push</option><option value="void">Void</option></select></label>
+          </div>
+          <p class="muted" id="stake-preview"></p>
+          <div class="actions">
+            <button type="submit" class="btn btn-ink" id="pick-save">Add &amp; confirm</button>
+            <button type="button" class="btn" id="pick-cancel" hidden>Cancel edit</button>
+          </div>
+          <p class="ad-msg" id="pick-msg" role="status"></p>
+        </form>
+      </section>
+
+      <!-- 3. that bettor's picks -->
+      <section class="ad-section">
+        <h2>Picks</h2>
+        <p class="muted">Bot and seed picks need your Confirm before they show on the public pages. If a golf bettor does not state units, GreenBook assumes 1u to win (shown as "assumed: 1u to win") and counts it in units, P/L and ROI. Tick No units only when you want the pick left out of those totals.</p>
+        <p class="ad-msg" id="list-msg" role="status"></p>
+        <ul class="ad-picks" id="pick-list"></ul>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="/js/core.js"></script>
+<script src="/js/overlay.js"></script>
+<script src="/js/bettors-seed.js"></script>
+<script src="/js/bettors-core.js"></script>
+<script src="/js/admin.js"></script>
+</body>
+</html>

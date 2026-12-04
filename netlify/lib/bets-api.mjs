@@ -7,6 +7,8 @@
 //            { "bet": {...} }  or  { "bets": [{...}, ...] }        add or update (action "upsert", the default)
 //            { "action": "confirm", "id": "..." [, "bet": {...}] }  confirm a bot row (optional edits first)
 //            { "action": "delete",  "id": "..." [, "bet": {...}] }  soft delete (tombstone)
+//            { "action": "bettor", "bettor": {...} }                add or update a tracked bettor profile
+//            { "action": "ping" }                                   check the key: 200 good key, 401 wrong, 503 off
 //          "source" ("bot-chat" | "bot-x" | "app") goes on the body or on each bet; default "bot-chat".
 //   DELETE /api/bets?id=...            needs the key; same as action "delete".
 //
@@ -22,9 +24,15 @@
 // `sourceUrl`; see public/js/overlay.js. The document is { version, updatedAt, bettors: {}, bets }.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import OV from '../../public/js/overlay.js';
+import SEED from '../../public/js/bettors-seed.js';
 
 export const BLOB_KEY = 'overlay';
-const ACTIONS = ['upsert', 'confirm', 'delete'];
+const ACTIONS = ['upsert', 'confirm', 'delete', 'bettor', 'ping'];
+
+// Known tracked bettors: the seed profiles, with the ones saved in the overlay on top.
+function profilesOf(doc) {
+  return Object.assign({}, (SEED && SEED.bettors) || {}, doc.bettors || {});
+}
 
 function json(status, body, extra) {
   return new Response(JSON.stringify(body), {
@@ -77,6 +85,12 @@ function runAction(doc, body, now) {
   const action = body.action || 'upsert';
   const defaultSource = body.source || 'bot-chat';
   const results = [], warnings = [];
+  const opts = { profiles: profilesOf(doc), allowMissingOdds: true };
+  if (action === 'bettor') {
+    const r = OV.upsertBettor(doc, body.bettor, now);
+    if (r.error) return { error: r.error };
+    return { results: [], bettor: r.bettor, bettorStatus: r.status };
+  }
   if (action === 'upsert') {
     const bets = listOf(body);
     if (!bets || !bets.length) return { error: 'send "bet": {...} or "bets": [...]' };
@@ -86,7 +100,7 @@ function runAction(doc, body, now) {
       const src = typeof b === 'object' && b.source ? b.source : defaultSource;
       // Missing odds: the bet is kept (never lost) but forced to needsConfirm with gaps ['odds'].
       // A placeholder or missing player is refused (player_required); unreadable odds too (odds_invalid).
-      const r = OV.upsert(doc, b, src, now, { allowMissingOdds: true });
+      const r = OV.upsert(doc, b, src, now, opts);
       if (r.error) return { error: 'bet ' + (i + 1) + ': ' + r.error, code: r.code };
       results.push({ id: r.row.id, status: r.status });
       (r.warnings || []).forEach((w) => warnings.push('bet ' + (i + 1) + ': ' + w));
@@ -99,7 +113,7 @@ function runAction(doc, body, now) {
   }
   const src = body.source || 'app';
   for (const id of ids) {
-    const r = action === 'confirm' ? OV.confirm(doc, id, body.bet || null, src, now) : OV.remove(doc, id, body.bet || null, src, now);
+    const r = action === 'confirm' ? OV.confirm(doc, id, body.bet || null, src, now, opts) : OV.remove(doc, id, body.bet || null, src, now);
     if (r.error) return { error: r.error, code: r.code, status: r.notFound ? 404 : r.status || 400 };
     results.push({ id: r.row.id, status: r.status });
   }
@@ -133,8 +147,10 @@ export async function handle(req, opts) {
     try { body = JSON.parse(text); } catch (e) { return json(400, { error: 'body must be JSON' }); }
     if (!body || typeof body !== 'object') return json(400, { error: 'body must be a JSON object or array' });
     if (!Array.isArray(body) && body.action !== undefined && ACTIONS.indexOf(body.action) < 0) {
-      return json(400, { error: 'action must be upsert, confirm or delete' });
+      return json(400, { error: 'action must be upsert, confirm, delete, bettor or ping' });
     }
+    // ping: the key is good (checked above); nothing is read or written
+    if (!Array.isArray(body) && body.action === 'ping') return json(200, { ok: true });
     // a bare bet object (no bet/bets/action) is treated as one bet
     if (!Array.isArray(body) && !body.action && !body.bet && !body.bets) body = { bet: body, source: body.source };
   }
@@ -146,6 +162,7 @@ export async function handle(req, opts) {
   });
   // Coded errors: { error: 'player_required' | 'odds_invalid' | 'still_missing', message }.
   if (out.error) return json(out.status || 400, out.code ? { error: out.code, message: out.error } : { error: out.error });
+  if (out.bettor) return json(200, { ok: true, status: out.bettorStatus, bettor: out.bettor });
   const ok = { ok: true, results: out.results, bets: out.bets };
   if (out.warnings && out.warnings.length) ok.warnings = out.warnings;
   return json(200, ok);
