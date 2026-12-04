@@ -17,4 +17,32 @@
     Referrer-Policy = "no-referrer"
     X-Frame-Options = "DENY"
     # connect-src 'self': the app may call only its own /api/bets (Google Fonts and PGA Tour headshot images still load as before).
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    # img-src adds https://pbs.twimg.com for tracked bettors' X profile pictures on /bettors pages.
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com https://pbs.twimg.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+# The key-protected admin page is kept out of search engines.
+[[headers]]
+  for = "/admin"
+  [headers.values]
+    X-Robots-Tag = "noindex"
+
+[[headers]]
+  for = "/admin.html"
+  [headers.values]
+    X-Robots-Tag = "noindex"
+
+# Public bettor pages (static files; the page script reads the bettor id from the address).
+[[redirects]]
+  from = "/bettors"
+  to = "/bettors.html"
+  status = 200
+
+[[redirects]]
+  from = "/bettors/*"
+  to = "/bettor.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/admin.html"
+  status = 200

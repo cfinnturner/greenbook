@@ -158,7 +158,8 @@ the tournament, game or bet date; the week, Monday to Sunday, is worked out from
 Other; for other sports the market text is kept as written, up to 120 characters), odds (below), `units` and `stake` (both may be left out), `currency`
 (USD or CAD; filled from the book when known), `book`, `result` (pending, win, loss, push, void),
 `note`, `link` (https only), `sourceUrl` (the post the bet came from, such as an X post: an http or
-https address, up to 500 characters), `closing` (American). Set by the server: `week`, `sources`,
+https address, up to 500 characters; never an email inbox link), `closing` (American), and for tracked
+bettors `stakeMode`, `toWin`, `sourceType` and `sourceLabel` (see "Admin + public bettor pages"). Set by the server: `week`, `sources`,
 `needsConfirm` (true for bot rows), `confirmedAt`, `deleted`, `matchedImport`, `createdAt`,
 `updatedAt`. The app also uses `replaces` (the id of a baked row it edited) and `pl`.
 
@@ -182,12 +183,113 @@ and sport can't be changed later; delete the bet and add it again. The GreenBook
 in it, shows **only Finn's golf bets**. Other rows are stored and returned by `GET` but not shown or
 counted. Writes from the app always say `"bettor":"Finn"` and `"sport":"golf"`, and every write still needs the key.
 
-**Future: multiple bettors.** The overlay is one document,
-`{ "version": 1, "updatedAt": ..., "bettors": {}, "bets": [...] }`, and every bet carries its own
-`bettor`, `sport` and `sourceUrl`. So it can later hold other tracked bettors (for example public X
-tipsters) and other sports without changing its shape. The top-level `bettors` map is reserved for
-per-bettor details (such as a display name or X handle). Nothing uses it yet, and there is no admin
-screen or public multi-bettor page.
+**Multiple bettors.** The overlay is one document,
+`{ "version": 1, "updatedAt": ..., "bettors": {...}, "bets": [...] }`, and every bet carries its own
+`bettor`, `sport` and `sourceUrl`. The `bettors` map holds tracked bettor profiles; see the next section.
+
+## Admin + public bettor pages
+
+GreenBook can also track other golf bettors' public picks, **in units only**. Finn's own bets stay
+separate: the main GreenBook app and every total in it still show only Finn's golf bets.
+
+- **`/bettors`** is a public leaderboard of tracked bettors: rank, bettor, picks, units risked, units
+  won, ROI and W-L-P. Each row links to that bettor's page.
+- **`/bettors/<id>`** (for example `/bettors/pat-mayo`) is one bettor's page: their X profile picture,
+  name and @handle (both link to their X profile), a short unit note, a stats strip, and a feed of their
+  picks (All / Pending / Settled). Every pick credits the bettor and links to where it came from
+  ("View post on X", "View newsletter", or just a "Newsletter" label when there is no public link).
+- **`/admin`** is Finn's page for adding bettors and confirming their picks. It is not linked from
+  anywhere public and is marked `noindex`. There is no login: it asks for the **same write key** as the
+  Data tab (`GREENBOOK_WRITE_KEY`), kept only in that browser (masked; **Forget key** removes it). It
+  checks the key with a harmless `{"action":"ping"}` call. Without a good key, only the key box shows.
+- Public pages show only **confirmed** picks of **tracked bettors** (never Finn's own bets), golf only.
+  Add `?drafts=1` (for example `/bettors/pat-mayo?drafts=1`) to preview unconfirmed picks too; they are
+  labelled **Unconfirmed** and never count in any total.
+- **No dollars anywhere** on the public pages: units only. No write-ups or newsletter text either: just
+  the pick (player, market, odds, units) and a link to the public source.
+
+**Bettor profiles** live in the overlay's `bettors` map, one per id:
+`id` (short slug used in the address: lowercase letters, digits and `-`, like `pat-mayo`), `name`,
+`handle` (X handle, without @), `profileUrl` (https on `x.com` only), `imageUrl` (https on
+`pbs.twimg.com` only; if it fails to load, an initials circle shows), `unitNote` (up to 200 characters,
+no `$`), `defaultStakeMode` (`risk` or `to-win`), `active` (false hides them from the public pages),
+`createdAt`, `updatedAt`. Starting profiles for Matt Vincenzi (`mattvincenzi`) and Pat Mayo (`pat-mayo`)
+are in `public/js/bettors-seed.js`; a profile saved in /admin wins over the seed one.
+
+**Stakes.** `units` always means **units risked**. Some bettors size bets to *win* a fixed amount
+instead, so each pick has a `stakeMode`:
+
+- `"risk"` (the default): `units` is what was risked. To win = units × (decimal odds − 1).
+- `"to-win"`: send **`toWin`** (units to win). GreenBook works out units risked from the odds:
+  **risk = toWin ÷ (decimal odds − 1)**. Decimal odds come from American: +201 = 3.01, −120 = 1.8333.
+  So "to win 5u" at −120 is risk 5 ÷ 0.8333 = **6u**, and at +201 it is 5 ÷ 2.01 = **2.49u**.
+  Both numbers are shown, like "to win 5u / risk 2.49u" (rounded to 2 decimals; the maths uses the exact value).
+- A new pick with no `stakeMode` takes the bettor's `defaultStakeMode`. Sending `toWin` on its own also
+  means to-win. `toWin` with `"stakeMode":"risk"` is refused.
+- A pick with no units and no `toWin` shows a **No units** flag. It still counts as a pick (and in W-L-P),
+  but stays **out of units risked, P/L and ROI**.
+- P/L in units: win = risk × (decimal − 1), loss = −risk, push and void = 0, pending left out.
+  ROI = P/L ÷ units risked on settled (win, loss, push) picks that have units. Each-way and place terms are
+  not modelled; settle them with the normal result values.
+
+Other pick fields for tracked bettors: `sourceType` (`x`, `newsletter` or `other`; default `x`) and
+`sourceLabel` (short text shown when there is no link, like `"Newsletter"`). A new **X** pick for a
+tracked bettor must have its `sourceUrl`. A bet's `bettor` can be the profile id, name or @handle
+(any case); GreenBook stores the profile id. As before, a bet's bettor and sport never change after it is created.
+
+**How bots add a tracked bettor's pick** (same endpoint and key as above; it arrives as **Needs confirm**):
+
+Pat Mayo posts player + odds with no units, so send no units:
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"source":"bot-x","bet":{"bettor":"pat-mayo","event":"Example Open","date":"2026-12-10","player":"Example Player","market":"First-round leader","odds":"+2200","sourceUrl":"https://x.com/ThePME/status/POST_ID"}}'
+```
+
+Matt Vincenzi bets to win a fixed amount, so send `toWin` (not `units`) for a to-win post:
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"source":"bot-x","bet":{"bettor":"mattvincenzi","event":"Example Open","date":"2026-12-10","player":"Example Player","market":"Outright","odds":"+5000","stakeMode":"to-win","toWin":5,"sourceUrl":"https://x.com/MattVincenziPGA/status/POST_ID"}}'
+```
+
+A newsletter pick with a public web page: `"sourceType":"newsletter","sourceUrl":"https://…"`. With no
+public page: `"sourceType":"newsletter","sourceLabel":"Newsletter"` and no `sourceUrl`. Never link a
+private email.
+
+Add or update a bettor profile (only the fields you send change on an update):
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"action":"bettor","bettor":{"id":"example-tipster","name":"Example Tipster","handle":"ExampleTipster","profileUrl":"https://x.com/ExampleTipster","imageUrl":"https://pbs.twimg.com/profile_images/ID/NAME_400x400.jpg","unitNote":"States units on every post.","defaultStakeMode":"risk","active":true}}'
+```
+
+Check a key without changing anything: `{"action":"ping"}` answers `200` for a good key, `401` for a
+wrong one and `503` when writes are off.
+
+**How Finn confirms in /admin**
+
+1. Open `/admin`, paste the write key once, press **Save key**.
+2. Pick the bettor. Edit the profile if needed and press **Save profile** (seed profiles say "not saved
+   yet" until you do; they still work before that).
+3. The **Picks** list shows that bettor's picks, including bot rows (**Needs confirm**) and seed picks
+   (**Seed**). Press **Confirm** to publish one, **Edit** to fix it first (add units or to-win units
+   there), **Delete** to remove it (**Dismiss** for a seed), and use the result menu to settle it
+   (pending, win, loss, push, void).
+4. **Add a pick** adds and confirms a pick in one go. Use the links at the top to view the public page,
+   or the "Preview with unconfirmed" link (`?drafts=1`).
+
+Seed picks (`public/js/bettors-seed.js`) are never stored by the build: /admin and `?drafts=1` show them
+until Finn confirms them (which saves a real overlay row) or dismisses them. A seed whose pick is already
+in the overlay is hidden.
+
+**Credit and removal.** Every pick names the bettor and links to their public post. Every public page
+says: "Records are tracked by GreenBook from public posts and may differ from the bettor's own tracking.
+Units only. Not betting advice. Bettors can ask to be removed." If a bettor asks to be removed, set
+their profile to not active in /admin (hidden at once) and delete their picks.
 
 ## Run it
 
@@ -196,7 +298,9 @@ No install or build step for the app (the overlay sync just stays off when run t
 - double-click `public/index.html`, or
 - from this folder run `python -m http.server 8000 --directory public` and open http://localhost:8000
 
-(Copy-to-clipboard works best with the second option.)
+(Copy-to-clipboard works best with the second option.) On a plain local server the bettor pages
+have no `/bettors/<id>` routing or overlay: open `bettors.html`, or `bettor.html?id=pat-mayo&drafts=1` to
+see the seed picks. `/admin` needs the deployed site.
 
 ## Import your own bets
 

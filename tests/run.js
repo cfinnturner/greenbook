@@ -1103,15 +1103,304 @@ test('bets API: bettor, sport and sourceUrl round-trip through POST and GET', as
   assert.strictEqual((await handle(apiReq('POST', { bet: Object.assign({ odds: 900, bettor: 'Example Tipster' }, FAKE) }, 'nope'), env)).status, 401);
 });
 
-test('netlify.toml: functions dir set, only connect-src changed to self; function routes /api/bets', () => {
+test('netlify.toml: functions dir set, connect-src self, img-src adds only pbs.twimg.com; function routes /api/bets', () => {
   const toml = fs.readFileSync(path.join(__dirname, '..', 'netlify.toml'), 'utf8');
   assert.ok(/\[functions\]\s+directory = "netlify\/functions"/.test(toml));
   assert.ok(/publish = "public"/.test(toml));
   assert.ok(toml.includes("connect-src 'self';") && !toml.includes("connect-src 'none'"));
-  assert.ok(toml.includes("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"));
+  const csp = toml.match(/Content-Security-Policy = "([^"]+)"/g);
+  assert.strictEqual(csp.length, 1, 'one CSP');
+  assert.strictEqual(csp[0], 'Content-Security-Policy = "' + "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com https://pbs.twimg.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" + '"');
   const fn = fs.readFileSync(path.join(__dirname, '..', 'netlify', 'functions', 'bets.mjs'), 'utf8');
   assert.ok(fn.includes('path: "/api/bets"') || fn.includes("path: '/api/bets'"));
   assert.ok(!/GREENBOOK_WRITE_KEY\s*=\s*['"][^'"]+/.test(fn), 'no key in code');
+});
+
+/* ---------- tracked bettors: admin + public pages (made-up fixtures) ---------- */
+const BT = require('../public/js/bettors-core.js');
+const SEED = require('../public/js/bettors-seed.js');
+// Made-up tracked bettors (never real people) for the logic tests.
+const TB = {
+  'tip-one': { id: 'tip-one', name: 'Example Tipster One', handle: 'example_one', profileUrl: 'https://x.com/example_one',
+    imageUrl: 'https://pbs.twimg.com/profile_images/1/example.jpg', unitNote: 'Made-up note.', defaultStakeMode: 'risk', active: true },
+  'tip-two': { id: 'tip-two', name: 'Example Tipster Two', handle: 'example_two', profileUrl: 'https://x.com/example_two',
+    imageUrl: null, unitNote: null, defaultStakeMode: 'to-win', active: true }
+};
+const XURL = 'https://x.com/example_one/status/1';
+const tbDoc = () => Object.assign(OV.emptyDoc(), { bettors: JSON.parse(JSON.stringify(TB)) });
+const NOSEED = { bettors: {}, picks: [] };
+
+test('stake maths: decimal from American, risk from to-win, both numbers shown', () => {
+  near(BT.decimalFromAmerican(201), 3.01, '+201');
+  near(BT.decimalFromAmerican(-120), 1.833333, '-120', 1e-5);
+  near(BT.riskFromToWin(5, 201), 5 / 2.01, '+201 to win 5 -> risk 2.4876');
+  near(BT.riskFromToWin(5, -120), 6, '-120 to win 5 -> risk 6');
+  near(BT.toWinFromRisk(1, 100), 1, 'risk 1 at +100');
+  assert.strictEqual(BT.stakeLine({ stakeMode: 'to-win', toWin: 5, odds: 201 }), 'to win 5u / risk 2.49u');
+  assert.strictEqual(BT.stakeLine({ stakeMode: 'to-win', toWin: 5, odds: -120 }), 'to win 5u / risk 6u');
+  assert.strictEqual(BT.stakeLine({ stakeMode: 'risk', units: 1, odds: 100 }), 'risk 1u / to win 1u');
+  assert.strictEqual(BT.stakeLine({ stakeMode: 'risk', units: 1, odds: 200 }), 'risk 1u / to win 2u');
+  assert.strictEqual(BT.stakeLine({ stakeMode: 'risk', units: null, odds: 200 }), 'No units');
+  assert.ok(BT.stakeOf({ units: null, toWin: null, odds: 900 }).noUnits);
+  // P/L: exact maths from toWin (not the rounded risk)
+  near(BT.plUnits({ stakeMode: 'to-win', toWin: 5, odds: 201, result: 'win' }), 5, 'to-win win pays toWin');
+  near(BT.plUnits({ stakeMode: 'to-win', toWin: 5, odds: 201, result: 'loss' }), -5 / 2.01, 'to-win loss = -risk');
+  near(BT.plUnits({ units: 2, odds: 150, result: 'win' }), 3, 'risk 2 at +150');
+  assert.strictEqual(BT.plUnits({ units: 2, odds: 150, result: 'push' }), 0);
+  assert.strictEqual(BT.plUnits({ units: 2, odds: 150, result: 'void' }), 0);
+  assert.strictEqual(BT.plUnits({ units: 2, odds: 150, result: 'pending' }), null, 'pending left out');
+  assert.strictEqual(BT.plUnits({ units: null, odds: 150, result: 'win' }), null, 'No units left out');
+});
+
+test('overlay: stakeMode / toWin / sourceType / sourceLabel validation; to-win stores units risked', () => {
+  const doc = tbDoc();
+  const base = { event: 'Made-up Open', player: 'Fake Golfer Kilo', market: 'Outright', date: '2026-12-03', sourceUrl: XURL };
+  // tracked to-win bettor: profile default, toWin -> units risked
+  const a = OV.upsert(doc, Object.assign({ bettor: 'tip-two', odds: 201, toWin: 5 }, base), 'bot-x', T0);
+  assert.strictEqual(a.status, 'created', a.error);
+  assert.strictEqual(a.row.stakeMode, 'to-win');
+  assert.strictEqual(a.row.toWin, 5);
+  near(a.row.units, 2.4876, 'units = risk', 1e-4);
+  assert.strictEqual(a.row.sourceType, 'x', 'default x');
+  // default stake mode from the profile even with no stake given
+  const b = OV.upsert(doc, Object.assign({ bettor: 'Example Tipster Two', odds: -120 }, base), 'bot-x', T0);
+  assert.strictEqual(b.row.bettor, 'tip-two', 'name resolves to the profile id');
+  assert.strictEqual(b.row.stakeMode, 'to-win');
+  assert.strictEqual(b.row.units, null);
+  OV.upsert(doc, { id: b.row.id, toWin: 5 }, 'app', T1);
+  near(b.row.units, 6, '-120 to win 5 = risk 6');
+  // risk bettor; @handle resolves; risk mode keeps no toWin
+  const c = OV.upsert(doc, Object.assign({ bettor: '@EXAMPLE_ONE', odds: 900, units: 1 }, base), 'bot-x', T0);
+  assert.ok(c.row.bettor === 'tip-one' && c.row.stakeMode === 'risk' && c.row.toWin === null && c.row.units === 1);
+  // toWin alone sets the to-win mode; with "risk" it is refused
+  const d = OV.upsert(doc, Object.assign({ bettor: 'tip-one', odds: 300, toWin: 3 }, base), 'bot-x', T0);
+  assert.ok(d.row.stakeMode === 'to-win' && d.row.units === 1);
+  const err = (x) => OV.upsert(tbDoc(), Object.assign({ bettor: 'tip-one', odds: 500 }, base, x), 'bot-x', T0).error;
+  assert.ok(err({ stakeMode: 'risk', toWin: 5 }), 'toWin with risk');
+  assert.ok(err({ stakeMode: 'all-in' }), 'bad stakeMode');
+  assert.ok(err({ toWin: 0 }), 'toWin must be > 0');
+  assert.ok(err({ toWin: -2 }));
+  assert.ok(err({ sourceType: 'tiktok' }), 'bad sourceType');
+  assert.ok(err({ sourceLabel: 'x'.repeat(41) }), 'sourceLabel length');
+  assert.ok(err({ sourceUrl: undefined }), 'tracked X pick needs sourceUrl');
+  assert.ok(err({ sourceUrl: 'https://mail.google.com/mail/u/0/#inbox/abc' }), 'no inbox links');
+  assert.ok(!err({ sourceType: 'newsletter', sourceUrl: undefined, sourceLabel: 'Newsletter' }), 'newsletter with no link is fine');
+  assert.ok(!err({ sourceType: 'newsletter', sourceUrl: 'https://example.substack.com/p/made-up' }));
+  // bettor cannot change after create (case-insensitive)
+  assert.ok(OV.upsert(doc, { id: c.row.id, bettor: 'tip-two' }, 'app', T1).error);
+  assert.ok(!OV.upsert(doc, { id: c.row.id, bettor: 'TIP-ONE' }, 'app', T1).error);
+  // Finn's own rows are untouched by profiles: still Finn, risk, x
+  const f = OV.upsert(doc, Object.assign({ odds: 900 }, FAKE), 'bot-chat', T0);
+  assert.ok(f.row.bettor === 'Finn' && f.row.stakeMode === 'risk');
+});
+
+test('bettor profiles: validation (slug id, handle, x.com / pbs.twimg.com only, unitNote, stake mode)', () => {
+  const ok = { id: 'tip-three', name: 'Example Tipster Three', handle: '@example_3', profileUrl: 'https://x.com/example_3',
+    imageUrl: 'https://pbs.twimg.com/profile_images/9/a.jpg', unitNote: 'Made-up.', defaultStakeMode: 'to-win' };
+  const doc = OV.emptyDoc();
+  const r = OV.upsertBettor(doc, ok, T0);
+  assert.strictEqual(r.status, 'created', r.error);
+  assert.strictEqual(doc.bettors['tip-three'].handle, 'example_3', '@ stripped');
+  assert.strictEqual(doc.bettors['tip-three'].active, true);
+  assert.strictEqual(OV.upsertBettor(doc, { id: 'tip-three', active: false }, T1).status, 'updated');
+  assert.ok(doc.bettors['tip-three'].active === false && doc.bettors['tip-three'].name === 'Example Tipster Three', 'partial update');
+  const bad = (x) => OV.upsertBettor(OV.emptyDoc(), Object.assign({}, ok, x), T0).error;
+  assert.ok(bad({ id: 'Tip Three' }), 'id must be a slug');
+  assert.ok(bad({ id: 'tip_three' }), 'no underscore in id');
+  assert.ok(bad({ id: 'finn' }), 'finn reserved');
+  assert.ok(bad({ handle: 'has space' }), 'bad handle');
+  assert.ok(bad({ handle: 'a'.repeat(16) }), 'handle too long');
+  assert.ok(bad({ profileUrl: 'https://evil.example/x' }), 'profileUrl host');
+  assert.ok(bad({ profileUrl: 'http://x.com/example_3' }), 'https only');
+  assert.ok(bad({ profileUrl: 'https://x.com.evil.example/a' }), 'host lookalike');
+  assert.ok(bad({ imageUrl: 'https://evil.example/a.jpg' }), 'imageUrl host');
+  assert.ok(bad({ imageUrl: 'javascript:alert(1)' }));
+  assert.ok(bad({ unitNote: 'x'.repeat(201) }), 'unitNote <= 200');
+  assert.ok(bad({ unitNote: 'Bets $50 a pick' }), 'no dollars');
+  assert.ok(bad({ defaultStakeMode: 'kelly' }));
+  assert.ok(bad({ name: undefined }), 'name required');
+  assert.ok(!bad({ imageUrl: null, profileUrl: null, unitNote: null }), 'optional fields');
+  // seed profiles pass the same validation
+  Object.values(SEED.bettors).forEach((p) => assert.ok(!OV.upsertBettor(OV.emptyDoc(), p, T0).error, p.id));
+});
+
+test('bets API: ping and bettor actions follow the key rules (503 no env, 401 wrong key, 200 good key)', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = (k) => ({ store, getWriteKey: () => k, now: () => T0 });
+  assert.strictEqual((await handle(apiReq('POST', { action: 'ping' }, KEY), env(''))).status, 503);
+  assert.strictEqual((await handle(apiReq('POST', { action: 'ping' }, 'wrong'), env(KEY))).status, 401);
+  assert.strictEqual((await handle(apiReq('POST', { action: 'ping' }), env(KEY))).status, 401);
+  let r = await handle(apiReq('POST', { action: 'ping' }, KEY), env(KEY));
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(await r.json(), { ok: true });
+  assert.strictEqual(store.peek(), null, 'ping writes nothing');
+  const prof = { action: 'bettor', bettor: TB['tip-one'] };
+  assert.strictEqual((await handle(apiReq('POST', prof, KEY), env(''))).status, 503);
+  assert.strictEqual((await handle(apiReq('POST', prof, 'wrong'), env(KEY))).status, 401);
+  assert.strictEqual(store.peek(), null);
+  r = await handle(apiReq('POST', prof, KEY), env(KEY));
+  assert.strictEqual(r.status, 200);
+  const j = await r.json();
+  assert.ok(j.ok && j.status === 'created' && j.bettor.id === 'tip-one');
+  assert.strictEqual((await handle(apiReq('POST', { action: 'bettor', bettor: Object.assign({}, TB['tip-one'], { imageUrl: 'https://evil.example/a.png' }) }, KEY), env(KEY))).status, 400);
+  // GET returns the profiles
+  const doc = await (await handle(apiReq('GET'), env(''))).json();
+  assert.strictEqual(doc.bettors['tip-one'].name, 'Example Tipster One');
+  // a seed profile is known to the API before Finn saves it: its default stake mode applies
+  r = await handle(apiReq('POST', { source: 'bot-x', bet: { bettor: 'mattvincenzi', event: 'Made-up Open', player: 'Fake Golfer Lima',
+    market: 'Outright', odds: 400, toWin: 2, date: '2026-12-03', sourceUrl: 'https://x.com/example/status/3' } }, KEY), env(KEY));
+  const b = (await r.json()).bets[0];
+  assert.ok(b.bettor === 'mattvincenzi' && b.stakeMode === 'to-win' && b.toWin === 2 && b.units === 0.5 && b.needsConfirm);
+  r = await handle(apiReq('POST', { source: 'bot-x', bet: { bettor: 'Pat Mayo', event: 'Made-up Open', player: 'Fake Golfer Lima', market: 'Outright', odds: 400 } }, KEY), env(KEY));
+  assert.strictEqual(r.status, 400, 'tracked X pick without sourceUrl is refused');
+});
+
+test('public totals: confirmed only, No units shown but not in ROI/units, ROI/P&L maths, W-L-P', () => {
+  const doc = tbDoc();
+  const add = (x, src) => { const r = OV.upsert(doc, Object.assign({ event: 'Made-up Open', market: 'Outright', date: '2026-12-01', sourceUrl: XURL }, x), src || 'app', T0); assert.ok(!r.error, r.error); return r.row; };
+  add({ bettor: 'tip-one', player: 'Fake A', odds: 400, units: 1, result: 'win' });    // +4
+  add({ bettor: 'tip-one', player: 'Fake B', odds: 900, units: 2, result: 'loss' });   // -2
+  add({ bettor: 'tip-one', player: 'Fake C', odds: 150, units: 1, result: 'push' });   // 0
+  add({ bettor: 'tip-one', player: 'Fake D', odds: 150, units: 1, result: 'void' });   // left out
+  add({ bettor: 'tip-one', player: 'Fake E', odds: 150, units: 1 });                   // pending
+  add({ bettor: 'tip-one', player: 'Fake F', odds: 5000, result: 'win' });             // No units win: not in totals
+  const draft = add({ bettor: 'tip-one', player: 'Fake G', odds: 300, units: 5, result: 'win' }, 'bot-x'); // unconfirmed
+  add({ bettor: 'tip-two', player: 'Fake H', odds: 201, toWin: 5, result: 'win' });    // +5 on 2.4876
+  add({ player: 'Fake Finn', odds: 100, units: 50, result: 'win' });                   // Finn's own: never public
+  add({ bettor: 'tip-one', sport: 'nfl', event: 'KC @ LAR', market: 'Made-up prop', odds: 100, units: 9, result: 'win' }); // not golf
+  const pub = BT.publicRows(doc, NOSEED);
+  assert.ok(!pub.rows.some((r) => r.bettor === 'Finn'), 'no Finn rows');
+  assert.ok(!pub.rows.some((r) => r.id === draft.id), 'no unconfirmed rows by default');
+  assert.ok(!pub.rows.some((r) => r.sport !== 'golf'), 'golf only');
+  const one = BT.summarize(pub.rows.filter((r) => r.bettor === 'tip-one'));
+  assert.strictEqual(one.picks, 6);
+  assert.strictEqual(one.noUnits, 1);
+  near(one.risked, 4, 'risked on settled win/loss/push with units');
+  near(one.pl, 2, 'P/L units');
+  near(one.roi, 0.5, 'ROI');
+  assert.strictEqual(BT.record(one), '2-1-1', 'No-units win still in W-L-P');
+  const board = BT.leaderboard(doc, NOSEED);
+  assert.deepStrictEqual(board.map((r) => r.profile.id), ['tip-two', 'tip-one'], 'sorted by ROI');
+  near(board[0].stats.roi, 5 / (5 / 2.01), 'to-win ROI');
+  assert.ok(!board.some((r) => r.profile.id === 'finn'));
+  // drafts: shown, labelled, still not counted
+  const withDrafts = BT.publicRows(doc, NOSEED, { drafts: true });
+  const dRow = withDrafts.rows.find((r) => r.id === draft.id);
+  assert.ok(dRow);
+  const s2 = BT.summarize(withDrafts.rows.filter((r) => r.bettor === 'tip-one'));
+  near(s2.pl, 2, 'drafts never in totals'); assert.strictEqual(s2.unconfirmed, 1);
+  const items = BT.feed(withDrafts.rows, 'tip-one', 'all');
+  assert.ok(items.find((i) => i.id === draft.id).unconfirmed);
+  assert.ok(BT.feedHtml(items, TB['tip-one']).includes('Unconfirmed'));
+  assert.ok(!BT.feedHtml(BT.feed(pub.rows, 'tip-one', 'all'), TB['tip-one']).includes('Unconfirmed'));
+  // feed: flags, filters, decimal odds, source label
+  const f = items.find((i) => i.player === 'Fake F');
+  assert.ok(f.noUnits && f.stake === 'No units' && f.pl === '');
+  assert.strictEqual(BT.feed(pub.rows, 'tip-one', 'pending').length, 1);
+  assert.strictEqual(BT.feed(pub.rows, 'tip-one', 'settled').length, 5);
+  const h = BT.feed(pub.rows, 'tip-two', 'all')[0];
+  assert.ok(h.oddsAmerican === '+201' && h.oddsDecimal === '3.01' && h.stake === 'to win 5u / risk 2.49u' && h.pl === '+5u');
+  assert.strictEqual(h.source.label, 'View post on X');
+  // an inactive bettor drops off the leaderboard
+  doc.bettors['tip-two'].active = false;
+  assert.deepStrictEqual(BT.leaderboard(doc, NOSEED).map((r) => r.profile.id), ['tip-one']);
+});
+
+test('Finn app unchanged: tracked rows and the bettors map never reach Finn\'s app or totals', () => {
+  const doc = tbDoc();
+  OV.upsert(doc, Object.assign({ odds: 400, units: 1, result: 'loss', date: '2026-12-01' }, FAKE), 'app', T0);
+  OV.upsert(doc, Object.assign({ bettor: 'tip-one', odds: 400, units: 7, result: 'win', date: '2026-12-01', sourceUrl: XURL }, FAKE), 'app', T0);
+  OV.upsert(doc, Object.assign({ bettor: 'tip-two', odds: 400, toWin: 3, result: 'win', date: '2026-12-01', sourceUrl: XURL }, FAKE), 'bot-x', T0);
+  const normalized = OV.normalizeDoc(JSON.parse(JSON.stringify(doc)));
+  assert.strictEqual(Object.keys(normalized.bettors).length, 2, 'profiles survive normalizeDoc');
+  const res = OV.applyOverlay([], normalized.bets);
+  assert.strictEqual(res.picks.length, 1);
+  assert.strictEqual(res.otherScope, 2);
+  assert.ok(res.picks.every((p) => p.bettor === 'Finn'));
+  const s = GB.summarize(res.picks);
+  near(s.staked, 1, 'only Finn staked'); near(s.profit, -1, 'only Finn P/L');
+  assert.strictEqual(res.needsConfirm, 0, 'tracked Needs-confirm rows are not Finn\'s to confirm');
+});
+
+test('seed merge: seed rows are Needs confirm, shown only with drafts, skipped when the overlay holds the same pick', () => {
+  assert.deepStrictEqual(Object.keys(SEED.bettors).sort(), ['mattvincenzi', 'pat-mayo']);
+  assert.ok(SEED.picks.every((p) => p.bettor === 'pat-mayo' && p.sourceUrl && !('units' in p) && !('toWin' in p)), 'Pat Mayo only, no units, all linked');
+  assert.ok(SEED.picks.every((p) => !/mail\.google/i.test(p.sourceUrl)));
+  const doc = OV.emptyDoc();
+  let seeds = BT.seedRows(SEED, doc.bets);
+  assert.strictEqual(seeds.length, SEED.picks.length);
+  assert.ok(seeds.every((r) => r.needsConfirm && r.seed && r.sources[0] === 'seed' && r.result === 'pending'));
+  assert.strictEqual(BT.publicRows(doc, SEED).rows.length, 0, 'never public without drafts');
+  assert.strictEqual(BT.publicRows(doc, SEED, { drafts: true }).rows.length, SEED.picks.length);
+  // Finn confirms one in admin (create as app + confirm): that seed disappears, the real row counts
+  const s0 = seeds[0];
+  const c = OV.upsert(doc, { bettor: s0.bettor, sport: 'golf', event: s0.event, date: s0.date, player: s0.player, market: s0.market,
+    odds: s0.odds, sourceType: s0.sourceType, sourceUrl: s0.sourceUrl, units: 1 }, 'app', T0, { profiles: SEED.bettors });
+  OV.confirm(doc, c.row.id, null, 'app', T0);
+  seeds = BT.seedRows(SEED, doc.bets);
+  assert.strictEqual(seeds.length, SEED.picks.length - 1);
+  assert.ok(!seeds.some((r) => r.id === s0.id));
+  const pub = BT.publicRows(doc, SEED);
+  assert.strictEqual(pub.rows.length, 1);
+  assert.strictEqual(BT.summarize(pub.rows).picks, 1);
+  // dismissing a seed leaves a tombstone, so it stays away
+  const s1 = seeds[0];
+  OV.remove(doc, s1.id, { bettor: s1.bettor, event: s1.event, date: s1.date, player: s1.player, market: s1.market, odds: s1.odds }, 'app', T0);
+  assert.ok(!BT.seedRows(SEED, doc.bets).some((r) => r.id === s1.id));
+  // the newsletter seed shows "View newsletter"
+  const nl = BT.feed(BT.seedRows(SEED, []), 'pat-mayo', 'all').find((i) => i.source.url.includes('substack'));
+  assert.strictEqual(nl.source.label, 'View newsletter');
+  assert.strictEqual(BT.sourceLink({ sourceType: 'newsletter', sourceLabel: 'Newsletter' }).label, 'Newsletter');
+  assert.strictEqual(BT.sourceLink({ sourceType: 'newsletter', sourceLabel: 'Newsletter' }).url, '');
+});
+
+test('public pages: no "$" money text in the HTML, page script or rendered fixtures; links are safe', () => {
+  const doc = tbDoc();
+  OV.upsert(doc, { bettor: 'tip-one', event: 'Made-up Open', player: 'Fake A', market: 'Outright', odds: 400, stake: 50, currency: 'USD',
+    result: 'win', date: '2026-12-01', sourceUrl: XURL }, 'app', T0);
+  OV.upsert(doc, { bettor: 'tip-two', event: 'Made-up Open', player: 'Fake B', market: 'Top 10', odds: 201, toWin: 5, result: 'loss',
+    date: '2026-12-01', sourceType: 'newsletter', sourceLabel: 'Newsletter' }, 'app', T0);
+  const pr = BT.publicRows(doc, SEED, { drafts: true });
+  const html = [BT.leaderboardHtml(BT.leaderboard(doc, SEED))].concat(Object.keys(pr.profiles).map((id) => {
+    const p = pr.profiles[id];
+    return BT.profileHeaderHtml(p, BT.summarize(pr.rows.filter((r) => OV.bettorKey(r) === id))) + BT.feedHtml(BT.feed(pr.rows, id, 'all'), p);
+  })).join('\n');
+  assert.ok(!html.includes('$'), 'no $ in rendered public HTML');
+  assert.ok(!/stake|USD|CAD|dollar/i.test(html.replace(/bt-stake/g, '')), 'no money fields');
+  assert.ok(html.includes('target="_blank" rel="noopener noreferrer"'));
+  assert.ok(html.includes('href="https://x.com/example_one"') && html.includes('@example_one'));
+  assert.ok(html.includes('href="/bettors/tip-one"'), 'leaderboard links to the GreenBook profile');
+  assert.ok(html.includes('class="bt-av s96 ini'), 'initials circle when there is no image');
+  assert.ok(html.includes('Pick by Example Tipster One (@example_one)'), 'credit on each pick');
+  for (const f of ['public/bettors.html', 'public/bettor.html', 'public/js/bettors-page.js']) {
+    const t = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.ok(!t.includes('$'), f + ' has no $');
+    if (f.endsWith('.html')) {
+      assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(t) && !/\son[a-z]+=/i.test(t), f + ': no inline scripts or handlers');
+      assert.ok(t.includes('Records are tracked by GreenBook from public posts and may differ from the bettor\'s own tracking. Units only. Not betting advice. Bettors can ask to be removed.'));
+      assert.ok(!t.includes('admin'), f + ' does not link admin');
+    }
+  }
+  const admin = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin.html'), 'utf8');
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(admin) && !/\son[a-z]+=/i.test(admin), 'admin: no inline scripts');
+  // escaping: a hostile name or URL cannot inject markup
+  const evil = { id: 'tip-x', name: '<img src=x onerror=alert(1)>', handle: 'x', imageUrl: 'javascript:alert(1)' };
+  const out = BT.profileHeaderHtml(evil, BT.summarize([])) + BT.cardHtml(Object.assign(BT.feed([{ bettor: 'tip-x', event: '<b>', player: 'p', odds: 200,
+    result: 'pending', sourceUrl: 'javascript:alert(1)' }], 'tip-x', 'all')[0]), evil);
+  assert.ok(!out.includes('<img src=x') && !out.includes('javascript:'));
+});
+
+test('netlify.toml: /bettors, /bettors/* and /admin routes; noindex on /admin only', () => {
+  const toml = fs.readFileSync(path.join(__dirname, '..', 'netlify.toml'), 'utf8');
+  const redirects = [...toml.matchAll(/\[\[redirects\]\]\s+from = "([^"]+)"\s+to = "([^"]+)"\s+status = (\d+)/g)].map((m) => [m[1], m[2], m[3]]);
+  assert.deepStrictEqual(redirects, [['/bettors', '/bettors.html', '200'], ['/bettors/*', '/bettor.html', '200'], ['/admin', '/admin.html', '200']]);
+  const robots = [...toml.matchAll(/for = "([^"]+)"\s+\[headers\.values\]\s+X-Robots-Tag = "noindex"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(robots, ['/admin', '/admin.html']);
+  for (const f of ['bettors.html', 'bettor.html', 'admin.html', 'css/bettors.css', 'js/bettors-core.js', 'js/bettors-seed.js', 'js/bettors-page.js', 'js/admin.js']) {
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', f)), f);
+  }
 });
 
 /* ---------- weekly card caption ---------- */
