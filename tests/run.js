@@ -433,13 +433,15 @@ test('BET99 file: 102 golf bets, unique ids, no ticket IDs, source bet99, CAD', 
   assert.strictEqual(meta.usdCad, 1.4265);
   assert.strictEqual(new Set(BET99.map((p) => p.id)).size, 102);
   assert.ok(BET99.every((p) => p.source === 'bet99' && p.book === 'BET99' && p.currency === 'CAD'));
-  assert.strictEqual(BET99.filter((p) => p.pick === 'BET99 bet').length, 92);
+  assert.strictEqual(BET99.filter((p) => p.pick === 'BET99 bet').length, 87);
   assert.ok(BET99.every((p) => /^b99-2026-\d{3}$/.test(p.id)));
   const blob = JSON.stringify(BET99).replace(/https:\/\/x\.com\/i\/status\/\d+/g, '');
   assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
   assert.ok(!/account|ssn|sin\b|password/i.test(blob));
   assert.strictEqual(BET99.filter((p) => p.result === 'win').length, 8);
-  assert.strictEqual(BET99.filter((p) => p.result === 'pending').length, 1);
+  assert.strictEqual(BET99.filter((p) => p.result === 'pending').length, 0);
+  assert.strictEqual(meta.pending, 0);
+  assert.strictEqual(meta.losses, 94);
 });
 
 test('BetOnline file: 152 golf bets kept, 17 sheet overlaps skipped, USD, unique ids', () => {
@@ -481,7 +483,7 @@ test('BET99 winners carry implied decimal odds; unfilled losers have none; 1u = 
   assert.strictEqual(rocket.impliedDecimal, 53);
   assert.strictEqual(rocket.odds, 5200);
   assert.strictEqual(rocket.units, 1.5); // CAD$30 / 20
-  const filledLoss = new Set(['b99-2026-038', 'b99-2026-039', 'b99-2026-040', 'b99-2026-060', 'b99-2026-061', 'b99-2026-064']);
+  const filledLoss = new Set(['b99-2026-038', 'b99-2026-039', 'b99-2026-040', 'b99-2026-060', 'b99-2026-061', 'b99-2026-064', 'b99-2026-024', 'b99-2026-069']);
   const losses = BET99.filter((p) => (p.result === 'loss' || p.result === 'pending') && !filledLoss.has(p.id));
   losses.forEach((p) => { assert.ok(p.odds == null || p.odds === null, p.id); });
 });
@@ -568,6 +570,119 @@ test('BET99: six Finn-confirmed X-card fills keep ids, importKeys and loss resul
   const blanchet = byId['b99-2026-039'];
   assert.ok(/which \$9 row is which is unverified/.test(tosti.notes));
   assert.ok(/which \$9 row is which is unverified/.test(blanchet.notes));
+});
+
+test('BET99: Finn 2026-12-03 answers fill five named rows and settle the RSM pending', () => {
+  const byId = Object.fromEntries(BET99.map((p) => [p.id, p]));
+  const card3m = 'https://x.com/i/status/2079998082490528206';
+  const cardBiltmore = 'https://x.com/i/status/2100384575616582008';
+
+  const s089 = byId['b99-2026-089'];
+  assert.strictEqual(s089.pick, 'Scottie Scheffler');
+  assert.strictEqual(s089.tournament, 'FedEx St. Jude Championship');
+  assert.strictEqual(s089.market, 'Outright');
+  assert.strictEqual(s089.marketLabel, 'Tournament winner');
+  assert.strictEqual(s089.odds, 500);
+  assert.strictEqual(s089.decimalOdds, 6.0);
+  assert.strictEqual(s089.impliedDecimal, 6.0);
+  assert.strictEqual(s089.oddsSource, 'implied');
+  assert.strictEqual(s089.stakeAmount, 51);
+  assert.strictEqual(s089.payoutAmount, 306);
+  assert.strictEqual(s089.units, 2.55);
+  assert.strictEqual(s089.pl, 12.75);
+  assert.strictEqual(s089.result, 'win');
+  assert.strictEqual(s089.importKey, 'bet99|2026-08-12|fedex st. jude championship|51.00|win#89');
+  assert.ok(/confirmed by Finn 2026-12-03/.test(s089.notes));
+  assert.ok(!('finish' in s089));
+
+  const s090 = byId['b99-2026-090'];
+  assert.strictEqual(s090.pick, 'Scottie Scheffler');
+  assert.strictEqual(s090.market, 'Outright');
+  assert.strictEqual(s090.marketLabel, 'Tournament winner');
+  assert.strictEqual(s090.odds, 572);
+  assert.strictEqual(s090.decimalOdds, 6.72);
+  assert.strictEqual(s090.impliedDecimal, 6.72);
+  assert.strictEqual(s090.oddsSource, 'implied');
+  assert.strictEqual(s090.stakeAmount, 99);
+  assert.strictEqual(s090.payoutAmount, 665.28);
+  assert.strictEqual(s090.units, 4.95);
+  assert.strictEqual(s090.pl, 28.314);
+  assert.strictEqual(s090.result, 'win');
+  assert.strictEqual(s090.importKey, 'bet99|2026-08-12|fedex st. jude championship|99.00|win#90');
+  assert.ok(/confirmed by Finn 2026-12-03/.test(s090.notes));
+
+  const davis = byId['b99-2026-069'];
+  assert.strictEqual(davis.pick, 'Cam Davis');
+  assert.strictEqual(davis.tournament, '3M Open');
+  assert.strictEqual(davis.market, 'Outright');
+  assert.strictEqual(davis.marketLabel, 'Tournament winner');
+  assert.strictEqual(davis.odds, 30000);
+  assert.strictEqual(davis.decimalOdds, 301);
+  assert.strictEqual(davis.stakeAmount, 3.33);
+  assert.strictEqual(davis.units, 0.1665);
+  assert.strictEqual(davis.result, 'loss');
+  assert.strictEqual(davis.payoutAmount, 0);
+  assert.strictEqual(davis.pl, -0.1665);
+  assert.strictEqual(davis.link, card3m);
+  assert.strictEqual(davis.importKey, 'bet99|2026-07-20|3m open|3.33|loss#69');
+  assert.ok(/confirmed by Finn 2026-12-03/.test(davis.notes));
+  assert.ok(davis.notes.indexOf(card3m) !== -1);
+
+  const chat = byId['b99-2026-024'];
+  const other = byId['b99-2026-025'];
+  assert.strictEqual(chat.pick, 'Davis Chatfield');
+  assert.strictEqual(chat.tournament, 'Biltmore Championship Asheville');
+  assert.strictEqual(chat.market, 'Outright');
+  assert.strictEqual(chat.marketLabel, 'Tournament winner');
+  assert.strictEqual(chat.odds, 15000);
+  assert.strictEqual(chat.decimalOdds, 151);
+  assert.strictEqual(chat.stakeAmount, 6.67);
+  assert.strictEqual(chat.units, 0.3335);
+  assert.strictEqual(chat.result, 'loss');
+  assert.strictEqual(chat.pl, -0.3335);
+  assert.strictEqual(chat.link, cardBiltmore);
+  assert.strictEqual(chat.importKey, 'bet99|2026-09-18|biltmore championship asheville|6.67|loss#24');
+  assert.ok(/confirmed by Finn 2026-12-03/.test(chat.notes));
+  assert.ok(/which of the two (identical \$6\.67 Biltmore )?rows is unverified/.test(chat.notes) || /which of the two rows is unverified/.test(chat.notes));
+  assert.strictEqual(other.pick, 'BET99 bet');
+  assert.strictEqual(other.odds, null);
+  assert.strictEqual(other.importKey, 'bet99|2026-09-18|biltmore championship asheville|6.67|loss#25');
+
+  const niemann = byId['b99-2026-007'];
+  assert.strictEqual(niemann.pick, 'Joaquin Niemann');
+  assert.strictEqual(niemann.tournament, 'U.S. Open');
+  assert.strictEqual(niemann.market, 'Other');
+  assert.strictEqual(niemann.marketLabel, 'Top South American');
+  assert.strictEqual(niemann.odds, 161);
+  assert.strictEqual(niemann.decimalOdds, 2.61);
+  assert.strictEqual(niemann.impliedDecimal, 2.61);
+  assert.strictEqual(niemann.oddsSource, 'implied');
+  assert.strictEqual(niemann.stakeAmount, 50);
+  assert.strictEqual(niemann.payoutAmount, 130.5);
+  assert.strictEqual(niemann.units, 2.5);
+  assert.strictEqual(niemann.pl, 4.025);
+  assert.strictEqual(niemann.result, 'win');
+  assert.strictEqual(niemann.importKey, 'bet99|2026-06-16|u.s. open|50.00|win#7');
+  assert.ok(/Finn's best memory, unverified/.test(niemann.notes));
+  assert.ok(!('finish' in niemann));
+
+  const rsm = byId['b99-2026-055'];
+  assert.strictEqual(rsm.pick, 'BET99 bet');
+  assert.strictEqual(rsm.odds, null);
+  assert.strictEqual(rsm.result, 'loss');
+  assert.strictEqual(rsm.stakeAmount, 5);
+  assert.strictEqual(rsm.payoutAmount, 0);
+  assert.strictEqual(rsm.units, 0.25);
+  assert.strictEqual(rsm.pl, -0.25);
+  assert.strictEqual(rsm.importKey, 'bet99|2026-11-18|rsm classic|5.00|pending#55');
+  assert.ok(/RSM ended Nov 22; Hirata \+25000 suspected, not confirmed/.test(rsm.notes));
+
+  const pc = byId['b99-2026-013'];
+  assert.strictEqual(pc.pick, 'BET99 bet');
+  assert.strictEqual(pc.odds, -129);
+  assert.strictEqual(pc.result, 'win');
+  assert.strictEqual(pc.importKey, 'bet99|2026-09-24|presidents cup|50.00|win#13');
+  assert.strictEqual(byId['b99-2026-015'].pick, 'BET99 bet');
 });
 
 test('namesLikelySame and pick-level estimate matching (do not wipe a whole event)', () => {
@@ -768,7 +883,7 @@ test('player table: resolved BET99 names count as that player; unresolved BET99 
   const resolved = exact.concat(inferred);
   console.log('       BET99 assignment: exact ' + exact.length + ', inferred ' + inferred.length + ', unknown ' + unknown.length + ', named ' + named.length);
   assert.strictEqual(exact.length + inferred.length + unknown.length + named.length, BET99.length);
-  assert.strictEqual(named.length, 10);
+  assert.strictEqual(named.length, 15);
   assert.ok(named.some((p) => p.pick === 'Michael Thorbjornsen'));
   assert.ok(named.some((p) => p.pick === 'Wyndham Clark'));
   assert.strictEqual(named.filter((p) => p.pick === 'USA').length, 2);
@@ -778,6 +893,9 @@ test('player table: resolved BET99 names count as that player; unresolved BET99 
   assert.ok(named.some((p) => p.pick === 'Isaiah Salinda'));
   assert.ok(named.some((p) => p.pick === 'Alejandro Tosti'));
   assert.ok(named.some((p) => p.pick === 'Chandler Blanchet'));
+  assert.strictEqual(named.filter((p) => p.pick === 'Scottie Scheffler').length, 2);
+  assert.ok(named.some((p) => p.pick === 'Davis Chatfield'));
+  assert.ok(named.some((p) => p.pick === 'Joaquin Niemann'));
   assert.ok(resolved.length > 0, 'at least some BET99 rows get a player from a matching estimate');
   assert.ok(unknown.length > 0, 'some BET99 rows stay unnamed');
   resolved.forEach((p) => {
