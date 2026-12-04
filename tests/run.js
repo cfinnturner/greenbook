@@ -1252,12 +1252,12 @@ test('shipped BET99: every row with no player is flagged (count shrinks as the d
   console.log('       BET99: baked ' + b99.length + ', inferred ' + named.length + ', missing player ' + noPlayer.length +
     '; whole book with a gap: ' + GB.countGaps(m.picks).any);
   assert.strictEqual(b99.length, 102);
-  assert.strictEqual(named.length + noPlayer.length, 102);
+  assert.ok(named.length + noPlayer.length <= 102, 'inferred + missing never exceeds the baked rows (rows filled into the data file are in neither group)');
   assert.strictEqual(noPlayer.length, b99.filter((p) => GB.isAnonymousPick(p)).length);
   assert.ok(noPlayer.every((p) => GB.hasPickGaps(p) && GB.isAnonymousPick(p)), 'every anonymous row is flagged');
   // implied winner odds count as odds; losers with no odds are flagged for odds too
   assert.ok(b99.filter((p) => p.result === 'win').every((p) => GB.pickGaps(p).indexOf('odds') < 0 && GB.oddsAreImplied(p)));
-  assert.ok(b99.filter((p) => p.result === 'loss').every((p) => GB.pickGaps(p).indexOf('odds') >= 0));
+  assert.ok(b99.filter((p) => p.odds == null).every((p) => GB.pickGaps(p).indexOf('odds') >= 0), 'every row with no odds is flagged');
 });
 
 test('import: CSV with Selection + Odds columns imports clean (no flags), decimal and American both read', () => {
