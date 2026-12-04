@@ -1,7 +1,14 @@
-# Static site: no build step, no functions, no environment variables.
+# Static site (no build step) plus ONE Netlify Function: netlify/functions/bets.mjs serves /api/bets,
+# the auto-record overlay stored in Netlify Blobs. Netlify installs its one dependency
+# (@netlify/blobs, package.json) when it bundles the function.
+# Environment variable: GREENBOOK_WRITE_KEY (set in Netlify site settings, never in git).
+# Without it the overlay is read-only (writes return 503). See README "Auto-record (bot API)".
 [build]
   publish = "public"
   command = ""
+
+[functions]
+  directory = "netlify/functions"
 
 [[headers]]
   for = "/*"
@@ -9,5 +16,5 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     X-Frame-Options = "DENY"
-    # connect-src 'none': the app makes no network requests (only Google Fonts and PGA Tour headshot images load).
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    # connect-src 'self': the app may call only its own /api/bets (Google Fonts and PGA Tour headshot images still load as before).
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"

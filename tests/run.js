@@ -214,13 +214,15 @@ test('old layout: an "EVENT:" label row carrying a subtotal is not imported as a
 });
 
 /* ---------- bundled 2022-2026 history ---------- */
-const BUNDLED_COUNT = 1949;
 const loadBundle = () => {
   const vm = require('vm');
   const win = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'bundled-picks.js'), 'utf8'), { window: win });
   return win;
 };
+// Row counts come from each data file's own META.count, so a rebuilt data file does not break
+// unrelated tests. Tests that check specific data facts still name the numbers.
+const BUNDLED_COUNT = loadBundle().GREENBOOK_BUNDLED_META.count;
 test('bundled-picks.js parses and holds the full history', () => {
   const win = loadBundle();
   assert.ok(Array.isArray(win.GREENBOOK_BUNDLED));
@@ -313,7 +315,7 @@ test('2023 decimal prices on an American sheet are converted; sheet totals uncha
     assert.strictEqual(c.odds[1], GB.decimalToAmerican(c.odds[0]), c.id + ' = (x-1)*100');
   }
   const s = GB.summarize(BUNDLE);
-  assert.strictEqual(BUNDLE.length, 1949);
+  assert.strictEqual(BUNDLE.length, BUNDLED_COUNT);
   near(s.profit, 263.91, 'sheet profit', 0.005);
   near(s.staked, 1570.98, 'sheet staked', 0.005);
   assert.deepStrictEqual([s.wins, s.losses, s.pushes], [106, 1826, 15]);
@@ -394,17 +396,17 @@ test('merge on load: keeps saved edits, adds new bundle ids, applies odds fixes,
   saved.push(GB.makePick({ tournament: 'Mine', pick: 'Me', odds: 500 }));
   saved.push(Object.assign({}, BACKFILL[0], { pick: 'stale estimate' }));
   const m = GB.mergeShipped(saved, BUNDLE, BACKFILL, { corrections: meta.corrections, includeEstimates: true });
-  assert.strictEqual(m.picks.length, 1949 + 1 + 145);
-  assert.strictEqual(m.added, 449);
+  assert.strictEqual(m.picks.length, BUNDLE.length + 1 + BACKFILL.length);
+  assert.strictEqual(m.added, BUNDLE.length - 1500);
   assert.strictEqual(m.corrected, 1);
   assert.strictEqual(m.picks.find((p) => p.id === saved[0].id).pick, 'EDITED');
   assert.strictEqual(m.picks.find((p) => p.id === fix.id).odds, fix.odds[1]);
   assert.strictEqual(m.picks.find((p) => p.id === BACKFILL[0].id).pick, BACKFILL[0].pick, 'estimate refreshed');
   const off = GB.mergeShipped(m.picks, BUNDLE, BACKFILL, { includeEstimates: false });
-  assert.strictEqual(off.picks.length, 1950);
+  assert.strictEqual(off.picks.length, BUNDLE.length + 1);
   assert.ok(!off.picks.some((p) => p.source === 'x-estimate'));
   const none = GB.mergeShipped(m.picks, BUNDLE, undefined, {});
-  assert.strictEqual(none.picks.length, 1950, 'works with backfill-x.js deleted');
+  assert.strictEqual(none.picks.length, BUNDLE.length + 1, 'works with backfill-x.js deleted');
 });
 
 test('stats helpers: odds bands, season summary, player table', () => {
@@ -419,7 +421,7 @@ test('stats helpers: odds bands, season summary, player table', () => {
   const rows = GB.playerTable(BUNDLE, 3);
   assert.ok(rows.length > 20 && rows.every((r) => r.summary.settled >= 3));
   const total = GB.groupSummary(BUNDLE, (p) => GB.oddsBand(p.odds), GB.ODDS_BANDS).reduce((t, r) => t + r.summary.count, 0);
-  assert.strictEqual(total, 1949);
+  assert.strictEqual(total, BUNDLE.length);
 });
 
 /* ---------- real books: BET99 + BetOnline (round 4) ---------- */
@@ -504,8 +506,8 @@ test('mergeShipped: real bets always in; estimates replaced only when the pick m
   const n99 = m.picks.filter((p) => p.source === 'bet99').length;
   const nBol = m.picks.filter((p) => p.source === 'betonline').length;
   const nEst = m.picks.filter((p) => p.source === 'x-estimate').length;
-  assert.strictEqual(n99, 102);
-  assert.strictEqual(nBol, 152);
+  assert.strictEqual(n99, BET99.length);
+  assert.strictEqual(nBol, BETONLINE.length);
   assert.ok(nEst > 0 && nEst < 145, 'some estimates kept, some replaced: ' + nEst);
   assert.ok(m.estimatesReplaced > 0 && m.estimatesReplaced === 145 - nEst);
   // WWT: real rows have truncated names, so the 7 estimates (including the Brown win) stay
@@ -524,15 +526,15 @@ test('mergeShipped: real bets always in; estimates replaced only when the pick m
   assert.ok(wood.every((p) => p.source !== 'betonline'));
   const off = GB.mergeShipped(m.picks, BUNDLE, BACKFILL, { includeEstimates: false, real: REAL });
   assert.ok(!off.picks.some((p) => p.source === 'x-estimate'));
-  assert.strictEqual(off.picks.filter((p) => p.source === 'bet99').length, 102);
-  assert.strictEqual(off.picks.filter((p) => p.source === 'betonline').length, 152);
+  assert.strictEqual(off.picks.filter((p) => p.source === 'bet99').length, BET99.length);
+  assert.strictEqual(off.picks.filter((p) => p.source === 'betonline').length, BETONLINE.length);
   // missing real files still works
   const none = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true });
-  assert.strictEqual(none.picks.filter((p) => p.source === 'x-estimate').length, 145);
+  assert.strictEqual(none.picks.filter((p) => p.source === 'x-estimate').length, BACKFILL.length);
   const saved = GB.bundledCopy(BUNDLE).slice(0, 1500);
   saved.push(GB.makePick({ tournament: 'Mine', pick: 'Me', odds: 500 }));
   const classic = GB.mergeShipped(saved, BUNDLE, BACKFILL, { includeEstimates: true });
-  assert.strictEqual(classic.picks.length, 1949 + 1 + 145);
+  assert.strictEqual(classic.picks.length, BUNDLE.length + 1 + BACKFILL.length);
 });
 
 test('current event with real books: Hero World Challenge (Tom Kim pending)', () => {
@@ -603,9 +605,9 @@ test('Sports Interaction batches 1-2 + Potgieter Nedbank (pending): 65 kept, 9 s
 
 test('mergeShipped includes Sports Interaction and replaces matching Schwab / Deere estimates', () => {
   const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
-  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 65);
-  assert.strictEqual(m.picks.filter((p) => p.source === 'bet99').length, 102);
-  assert.strictEqual(m.picks.filter((p) => p.source === 'betonline').length, 152);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, SI.length);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'bet99').length, BET99.length);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'betonline').length, BETONLINE.length);
   // Charles Schwab outrights on the X card are all replaced (SI + BetOnline)
   const schwabEst = m.picks.filter((p) => p.tournament === 'Charles Schwab Challenge' && p.source === 'x-estimate' && p.market === 'Outright');
   assert.strictEqual(schwabEst.length, 0);
@@ -678,7 +680,7 @@ test('player table: resolved BET99 names count as that player; unresolved BET99 
   const unknown = b99.filter((p) => GB.isAnonymousPick(p));
   const resolved = exact.concat(inferred);
   console.log('       BET99 assignment: exact ' + exact.length + ', inferred ' + inferred.length + ', unknown ' + unknown.length);
-  assert.strictEqual(exact.length + inferred.length + unknown.length, 102);
+  assert.strictEqual(exact.length + inferred.length + unknown.length, BET99.length);
   assert.ok(resolved.length > 0, 'at least some BET99 rows get a player from a matching estimate');
   assert.ok(unknown.length > 0, 'some BET99 rows stay unnamed');
   resolved.forEach((p) => {
@@ -756,6 +758,360 @@ test('shipped results.js is ESPN finishes for ledger events, no SG yet', () => {
   const mt = R.events[rocket].players['michael thorbjornsen'];
   assert.ok(mt && mt.finish, 'Thorbjornsen has a finish at Rocket');
   assert.strictEqual(mt.sg, null);
+});
+
+/* ---------- auto-record overlay (made-up fixtures only) ---------- */
+const OV = require('../public/js/overlay.js');
+const T0 = '2026-12-03T20:00:00.000Z', T1 = '2026-12-03T21:00:00.000Z', T2 = '2026-12-03T22:00:00.000Z';
+const FAKE = { event: 'Made-up Invitational', player: 'Fake Golfer Alpha', market: 'Outright' };
+
+test('overlay odds: American, decimal, and Finn\'s no-dot X-card text ("301" = 3.01 = +201)', () => {
+  assert.strictEqual(OV.normalizeOdds({ odds: '+2000' }), 2000);
+  assert.strictEqual(OV.normalizeOdds({ odds: -118 }), -118);
+  assert.strictEqual(OV.normalizeOdds({ odds: 'EVEN' }), 100);
+  assert.strictEqual(OV.normalizeOdds({ oddsDecimal: 3.01 }), 201);
+  assert.strictEqual(OV.normalizeOdds({ oddsDecimal: '1.83' }), -120);
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '301' }), 201);
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '2501' }), 2401);
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '10100' }), 10000);
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '3.01' }), 201, 'with a dot it is plain decimal');
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '+5000' }), 5000, 'a sign means American');
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '-110' }), -110);
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: '100' }), null, '1.00 is not a price');
+  assert.strictEqual(OV.normalizeOdds({ oddsRaw: 'abc' }), null);
+  assert.strictEqual(OV.normalizeOdds({ odds: '50' }), null);
+  assert.strictEqual(OV.normalizeOdds({ odds: '+2000', oddsRaw: '301' }), 2000, 'odds wins over oddsRaw');
+  assert.strictEqual(OV.weekOf('2026-12-03'), '2026-11-30', 'Thursday -> Monday');
+  assert.strictEqual(OV.weekOf('2026-12-06'), '2026-11-30', 'Sunday is the same week');
+  assert.strictEqual(OV.weekOf('2026-12-07'), '2026-12-07');
+  assert.strictEqual(OV.weekOf('not a date'), '');
+});
+
+test('overlay dedupe: chat + X card of one bet = one row, sources unioned, blanks filled, confirmed values kept', () => {
+  const doc = OV.emptyDoc();
+  const a = OV.upsert(doc, Object.assign({ odds: '+201', date: '2026-12-01' }, FAKE), 'bot-chat', T0);
+  assert.strictEqual(a.status, 'created');
+  assert.ok(a.row.needsConfirm && a.row.units === null && a.row.book === null && a.row.result === 'pending');
+  assert.strictEqual(a.row.week, '2026-11-30');
+  // same bet from an X card: other spelling, decimal-no-dot odds, two days later, with a stake and book
+  const b = OV.upsert(doc, { event: 'The Made-up Invitational 2026', player: 'fake golfer  alpha', market: 'outright', oddsRaw: '301',
+    date: '2026-12-03', stake: 10, book: 'BetOnline' }, 'bot-x', T1);
+  assert.strictEqual(b.status, 'merged');
+  assert.strictEqual(doc.bets.length, 1);
+  assert.deepStrictEqual(doc.bets[0].sources, ['bot-chat', 'bot-x']);
+  assert.strictEqual(doc.bets[0].units, 0.5, 'CAD/USD $10 = 0.5u (1u = $20)');
+  assert.strictEqual(doc.bets[0].book, 'BetOnline');
+  assert.strictEqual(doc.bets[0].currency, 'USD');
+  assert.strictEqual(doc.bets[0].updatedAt, T1);
+  // Finn confirms with 1u; a later bot message cannot overwrite his values
+  const c = OV.confirm(doc, a.row.id, { units: 1 }, 'app', T1);
+  assert.strictEqual(c.status, 'confirmed');
+  assert.ok(!doc.bets[0].needsConfirm && doc.bets[0].confirmedAt === T1 && doc.bets[0].units === 1);
+  const d = OV.upsert(doc, Object.assign({ odds: 201, date: '2026-12-02', units: 3, book: 'Other Book' }, FAKE), 'bot-chat', T2);
+  assert.strictEqual(d.status, 'merged');
+  assert.strictEqual(doc.bets[0].units, 1);
+  assert.strictEqual(doc.bets[0].book, 'BetOnline');
+  const e = OV.upsert(doc, { id: a.row.id, units: 5, note: 'bot note' }, 'bot-chat', T2);
+  assert.strictEqual(e.status, 'updated');
+  assert.strictEqual(doc.bets[0].units, 1, 'bot update by id of a confirmed row only fills blanks');
+  assert.strictEqual(doc.bets[0].note, 'bot note');
+  // another week, or other odds, is another bet
+  assert.strictEqual(OV.upsert(doc, Object.assign({ odds: 201, date: '2026-12-08' }, FAKE), 'bot-x', T2).status, 'created');
+  assert.strictEqual(OV.upsert(doc, Object.assign({ odds: 250, date: '2026-12-02' }, FAKE), 'bot-x', T2).status, 'created');
+  assert.strictEqual(doc.bets.length, 3);
+  // delete = tombstone; a bot re-send does not bring it back; Finn re-adding from the app does
+  assert.strictEqual(OV.remove(doc, a.row.id, null, 'app', T2).status, 'deleted');
+  assert.strictEqual(doc.bets.length, 3);
+  assert.strictEqual(OV.upsert(doc, Object.assign({ odds: 201, date: '2026-12-01' }, FAKE), 'bot-x', T2).status, 'deleted');
+  assert.ok(doc.bets[0].deleted);
+  assert.strictEqual(OV.upsert(doc, Object.assign({ odds: 201, date: '2026-12-01' }, FAKE), 'app', T2).status, 'merged');
+  assert.ok(!doc.bets[0].deleted);
+  // whitelist + validation
+  const f = OV.upsert(doc, Object.assign({ odds: 900, screenshot: 'data:image/png;base64,AAAA', export: 'raw rows', ticketId: 'X1' }, FAKE, { player: 'Fake Golfer Bravo' }), 'bot-x', T2);
+  assert.strictEqual(f.status, 'created');
+  assert.ok(!('screenshot' in f.row) && !('export' in f.row) && !('ticketId' in f.row));
+  assert.ok(OV.upsert(doc, { event: 'Made-up Invitational', player: 'Fake Golfer Charlie' }, 'bot-x', T2).error, 'bots must send odds');
+  assert.ok(OV.upsert(doc, Object.assign({ odds: 900, note: 'ticket 2612345678901' }, FAKE), 'bot-x', T2).error, 'no ticket numbers');
+  assert.ok(OV.upsert(doc, Object.assign({ odds: 900 }, FAKE), 'someone', T2).error, 'unknown source');
+  assert.ok(OV.upsert(doc, Object.assign({ odds: 900, units: -1 }, FAKE), 'bot-x', T2).error);
+  assert.ok(OV.upsert(doc, { id: a.row.id, event: '' }, 'app', T2).error, 'cannot blank the event');
+});
+
+test('no-stake bets stay out of unit and P/L totals until units are added', () => {
+  const staked = GB.makePick({ tournament: 'Made-up Open', pick: 'Fake Golfer Delta', odds: 1000, units: 1, result: 'loss' });
+  const p = OV.rowToPick({ id: 'ovtest1', event: 'Made-up Open', player: 'Fake Golfer Echo', market: 'Outright', odds: 5000, units: null,
+    result: 'win', date: '2026-12-01', sources: ['bot-x'], needsConfirm: true, updatedAt: T0 });
+  assert.strictEqual(p.units, null);
+  assert.ok(GB.hasNoStake(p) && p.needsConfirm && p.overlay);
+  assert.strictEqual(GB.pickProfit(p), 0);
+  assert.strictEqual(GB.fmtUnits(p.units), '–');
+  let s = GB.summarize([staked, p]);
+  assert.strictEqual(s.count, 2);
+  assert.strictEqual(s.noStake, 1);
+  near(s.staked, 1, 'only the staked bet counts');
+  near(s.profit, -1, 'no-stake win adds nothing');
+  assert.strictEqual(s.wins, 0);
+  p.units = 0.5;
+  s = GB.summarize([staked, p]);
+  assert.strictEqual(s.noStake, 0);
+  near(s.staked, 1.5, 'staked after units added');
+  near(s.profit, -1 + 25, 'profit after units added');
+  assert.strictEqual(s.wins, 1);
+});
+
+test('book import matching an overlay bet is not double-counted; blank book filled; baked book row hides it', () => {
+  const doc = OV.emptyDoc();
+  OV.upsert(doc, Object.assign({ oddsRaw: '301', date: '2026-12-01' }, FAKE), 'bot-x', T0);
+  const picks = OV.applyOverlay([], doc.bets).picks;
+  assert.strictEqual(picks.length, 1);
+  const md = '| 2026-12-03 | Made-up Invitational | Outright | Fake Golfer Alpha | +201 | Example Book | | 0.5 | loss | |\n' +
+    '| 2026-12-03 | Made-up Invitational | Outright | Fake Golfer Bravo | +4000 | Example Book | | 1 | | |';
+  const incoming = GB.importText(md).picks;
+  const mi = OV.matchImports(picks, incoming);
+  assert.strictEqual(mi.matched.length, 1);
+  assert.strictEqual(mi.remaining.length, 1);
+  const alpha = mi.matched[0];
+  assert.ok(alpha.matchedImport && alpha.book === 'Example Book' && alpha.units === 0.5 && alpha.result === 'loss');
+  const merged = GB.mergePicks(picks, mi.remaining).picks;
+  assert.strictEqual(merged.length, 2);
+  assert.strictEqual(merged.filter((p) => p.pick === 'Fake Golfer Alpha').length, 1);
+  near(GB.summarize(merged).staked, 0.5, 'Alpha counted once');
+  const bet = OV.pickToBet(alpha);
+  assert.ok(bet.matchedImport && bet.book === 'Example Book' && bet.units === 0.5);
+  OV.upsert(doc, Object.assign({}, bet, { source: undefined }), 'app', T1);
+  assert.ok(doc.bets[0].matchedImport && doc.bets[0].book === 'Example Book' && doc.bets[0].result === 'loss');
+  // a baked real-book row (same dedupe key) wins: the overlay row is left out and reported
+  const real = GB.makePick({ id: 'si-test-1', date: '2026-12-02', tournament: 'Made-up Invitational', market: 'Outright',
+    pick: 'Fake Golfer Alpha', odds: 201, units: 0.5, result: 'loss', source: 'sports-interaction', book: 'Sports Interaction' });
+  const res = OV.applyOverlay([real], doc.bets);
+  assert.strictEqual(res.picks.length, 1);
+  assert.strictEqual(res.picks[0].id, 'si-test-1');
+  assert.strictEqual(res.matched.length, 1);
+  near(GB.summarize(res.picks).staked, 0.5, 'not double-counted');
+});
+
+test('applyOverlay: updates in place, tombstones remove, replaces drops the original, newer local edits win', () => {
+  const base = [GB.makePick({ id: 'e-test-1', date: '2026-11-20', tournament: 'Made-up Classic', pick: 'Fake Golfer Foxtrot', odds: 3000, units: 1, source: 'x-estimate', order: 7 })];
+  const rows = [
+    { id: 'ue-test-1', replaces: 'e-test-1', event: 'Made-up Classic', player: 'Fake Golfer Foxtrot', market: 'Outright', odds: 3300, units: 0.8,
+      result: 'loss', date: '2026-11-20', sources: ['app'], needsConfirm: false, deleted: false, updatedAt: T0 },
+    { id: 'ov-test-2', event: 'Made-up Classic', player: 'Fake Golfer Golf', market: 'Top 10', odds: 500, units: null, result: 'pending',
+      date: '2026-11-20', sources: ['bot-chat'], needsConfirm: true, deleted: false, updatedAt: T0 }
+  ];
+  let r = OV.applyOverlay(base, rows);
+  assert.deepStrictEqual(r.picks.map((p) => p.id).sort(), ['ov-test-2', 'ue-test-1']);
+  assert.strictEqual(r.needsConfirm, 1);
+  const golf = r.picks.find((p) => p.id === 'ov-test-2');
+  golf.finish = 'T5'; golf.order = 3;
+  // server update keeps local-only fields (finish, order)
+  r = OV.applyOverlay(r.picks, [Object.assign({}, rows[1], { units: 1, needsConfirm: false, updatedAt: T1 })]);
+  const golf2 = r.picks.find((p) => p.id === 'ov-test-2');
+  assert.ok(golf2 === golf && golf2.units === 1 && !golf2.needsConfirm && golf2.finish === 'T5' && golf2.order === 3);
+  // a newer local edit is not overwritten by an older server row
+  golf2.units = 2;
+  r = OV.applyOverlay(r.picks, [Object.assign({}, rows[1], { units: 1, updatedAt: T1 })], { localEdits: { 'ov-test-2': T2 } });
+  assert.strictEqual(r.picks.find((p) => p.id === 'ov-test-2').units, 2);
+  // tombstone removes; a local delete keeps a row away
+  r = OV.applyOverlay(r.picks, [Object.assign({}, rows[1], { deleted: true, updatedAt: T2 })]);
+  assert.ok(!r.picks.some((p) => p.id === 'ov-test-2'));
+  r = OV.applyOverlay([], rows, { localDeletes: { 'ov-test-2': T1 } });
+  assert.ok(!r.picks.some((p) => p.id === 'ov-test-2'));
+});
+
+// In-memory stand-in for a Netlify Blobs store (same methods the function uses).
+function memStore(opts) {
+  let data = null, etag = 0, failNext = (opts && opts.conflicts) || 0;
+  return {
+    async getWithMetadata() { return data === null ? null : { data: JSON.parse(JSON.stringify(data)), etag: 'e' + etag }; },
+    async get() { return data === null ? null : JSON.parse(JSON.stringify(data)); },
+    async setJSON(k, v, o) {
+      if (failNext > 0) { failNext--; etag++; return { modified: false }; } // another writer got there first
+      if (o && o.onlyIfMatch && o.onlyIfMatch !== 'e' + etag) return { modified: false };
+      if (o && o.onlyIfNew && data !== null) return { modified: false };
+      data = JSON.parse(JSON.stringify(v)); etag++;
+      return { modified: true };
+    },
+    peek() { return data; }
+  };
+}
+const loadApi = () => import(require('url').pathToFileURL(path.join(__dirname, '..', 'netlify', 'lib', 'bets-api.mjs')).href);
+const apiReq = (method, body, key, url) => {
+  const headers = { 'content-type': 'application/json' };
+  if (key !== undefined) headers['x-greenbook-key'] = key;
+  return new Request(url || 'https://greenbook.example/api/bets', { method, headers, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
+};
+
+test('bets API: missing env -> 503, wrong/missing key -> 401, good key writes; GET is public', async () => {
+  const { handle, keyMatches } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = (k) => ({ store, getWriteKey: () => k, now: () => T0 });
+  const chat = { source: 'bot-chat', bet: Object.assign({ odds: '+201', date: '2026-12-01' }, FAKE) };
+
+  let r = await handle(apiReq('POST', chat, KEY), env(''));
+  assert.strictEqual(r.status, 503);
+  assert.strictEqual((await r.json()).error, 'writes disabled');
+  assert.strictEqual(store.peek(), null, 'nothing written');
+  r = await handle(apiReq('POST', chat, 'wrong-key'), env(KEY));
+  assert.strictEqual(r.status, 401);
+  r = await handle(apiReq('POST', chat), env(KEY));
+  assert.strictEqual(r.status, 401, 'missing key');
+  assert.strictEqual(store.peek(), null, 'still nothing written');
+
+  r = await handle(apiReq('POST', chat, KEY), env(KEY));
+  assert.strictEqual(r.status, 200);
+  let j = await r.json();
+  assert.ok(j.ok && j.results[0].status === 'created' && j.bets[0].odds === 201 && j.bets[0].needsConfirm);
+  const id = j.bets[0].id;
+  // same bet from an X card (bare bet object, no wrapper)
+  r = await handle(apiReq('POST', Object.assign({ source: 'bot-x', oddsRaw: '301', date: '2026-12-03' }, FAKE), KEY), env(KEY));
+  j = await r.json();
+  assert.strictEqual(j.results[0].status, 'merged');
+
+  // GET needs no key and returns everything
+  r = await handle(apiReq('GET'), env(''));
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+  j = await r.json();
+  assert.strictEqual(j.bets.length, 1);
+  assert.deepStrictEqual(j.bets[0].sources, ['bot-chat', 'bot-x']);
+
+  // confirm, then delete (DELETE ?id=); the tombstone stays visible to readers
+  r = await handle(apiReq('POST', { action: 'confirm', id, bet: { units: 0.5 } }, KEY), env(KEY));
+  j = await r.json();
+  assert.ok(j.results[0].status === 'confirmed' && j.bets[0].units === 0.5 && !j.bets[0].needsConfirm);
+  r = await handle(apiReq('DELETE', undefined, KEY, 'https://greenbook.example/api/bets?id=' + id), env(KEY));
+  assert.strictEqual((await r.json()).results[0].status, 'deleted');
+  j = await (await handle(apiReq('GET'), env(''))).json();
+  assert.ok(j.bets.length === 1 && j.bets[0].deleted === true);
+
+  // bad input: nothing saved
+  const before = JSON.stringify(store.peek());
+  r = await handle(apiReq('POST', { bets: [Object.assign({ odds: 900 }, FAKE, { player: 'Fake Golfer Bravo' }), { event: 'x', player: 'y' }] }, KEY), env(KEY));
+  assert.strictEqual(r.status, 400, 'one bad bet rejects the whole request');
+  assert.strictEqual(JSON.stringify(store.peek()), before);
+  assert.strictEqual((await handle(apiReq('POST', '{not json', KEY), env(KEY))).status, 400);
+  assert.strictEqual((await handle(apiReq('POST', { bet: Object.assign({ odds: 900, note: 'x'.repeat(70 * 1024) }, FAKE) }, KEY), env(KEY))).status, 413);
+  assert.strictEqual((await handle(apiReq('POST', { action: 'confirm', id: 'nope' }, KEY), env(KEY))).status, 404);
+  assert.strictEqual((await handle(apiReq('POST', { action: 'explode' }, KEY), env(KEY))).status, 400);
+  assert.strictEqual((await handle(apiReq('PUT', {}, KEY), env(KEY))).status, 405);
+  // an empty write passes the key check and is then refused (the app uses this to test a key)
+  assert.strictEqual((await handle(apiReq('POST', { bets: [] }, KEY), env(KEY))).status, 400);
+
+  // a write that loses a race is retried
+  const racy = memStore({ conflicts: 2 });
+  r = await handle(apiReq('POST', chat, KEY), { store: racy, getWriteKey: () => KEY, now: () => T0 });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(racy.peek().bets.length, 1);
+
+  assert.ok(keyMatches(KEY, KEY));
+  assert.ok(!keyMatches(KEY + 'x', KEY));
+  assert.ok(!keyMatches('', KEY) && !keyMatches(undefined, KEY) && !keyMatches(KEY, ''));
+});
+
+test('overlay bettor + sourceUrl: default Finn, two bettors = two rows, non-Finn rows not shown or counted', () => {
+  const doc = OV.emptyDoc();
+  assert.deepStrictEqual(doc.bettors, {}, 'reserved bettors map');
+  const a = OV.upsert(doc, Object.assign({ odds: 900, date: '2026-12-01' }, FAKE), 'bot-chat', T0);
+  assert.strictEqual(a.row.bettor, 'Finn');
+  assert.strictEqual(a.row.sport, 'golf');
+  assert.strictEqual(a.row.sourceUrl, null);
+  // the same pick by a made-up tipster is a separate row; 'finn' in any case is Finn
+  const t = OV.upsert(doc, Object.assign({ odds: 900, date: '2026-12-02', bettor: 'Example Tipster',
+    sourceUrl: 'https://x.com/example_tipster/status/1234567890123456789' }, FAKE), 'bot-x', T0);
+  assert.strictEqual(t.status, 'created');
+  assert.strictEqual(t.row.bettor, 'Example Tipster');
+  assert.strictEqual(t.row.sourceUrl, 'https://x.com/example_tipster/status/1234567890123456789', 'long X ids are fine in sourceUrl');
+  assert.strictEqual(OV.upsert(doc, Object.assign({ odds: 900, date: '2026-12-03', bettor: 'FINN' }, FAKE), 'bot-x', T0).status, 'merged');
+  assert.strictEqual(doc.bets.length, 2);
+  // bettor cannot be switched on an existing row
+  assert.ok(OV.upsert(doc, { id: a.row.id, bettor: 'Example Tipster' }, 'bot-x', T1).error);
+  // rows missing bettor/sport (older data) read as Finn/golf
+  const legacy = OV.normalizeDoc({ version: 1, bets: [{ id: 'old-1', event: 'E', player: 'P', market: 'Outright', odds: 500, date: '2026-11-01', sources: [] }] });
+  assert.ok(legacy.bets[0].bettor === 'Finn' && legacy.bets[0].sport === 'golf' && legacy.bettors && !Array.isArray(legacy.bettors));
+  // only Finn's golf rows reach the app and its totals
+  OV.upsert(doc, { id: a.row.id, units: 1, result: 'loss' }, 'app', T1);
+  doc.bets[1].units = 4; doc.bets[1].result = 'loss';
+  const res = OV.applyOverlay([], doc.bets);
+  assert.strictEqual(res.picks.length, 1);
+  assert.strictEqual(res.otherScope, 1);
+  assert.strictEqual(res.picks[0].bettor, 'Finn');
+  near(GB.summarize(res.picks).staked, 1, 'tipster stake not in Finn totals');
+  assert.ok(OV.inDefaultScope({}) && OV.inDefaultScope({ bettor: 'finn', sport: 'GOLF' }));
+  assert.ok(!OV.inDefaultScope({ bettor: 'Example Tipster' }) && !OV.inDefaultScope({ sport: 'nfl' }));
+  // app writes are always Finn's golf bets
+  const bet = OV.pickToBet(res.picks[0]);
+  assert.ok(bet.bettor === 'Finn' && bet.sport === 'golf');
+  // sourceUrl validation
+  const bad = (u) => OV.upsert(OV.emptyDoc(), Object.assign({ odds: 900, sourceUrl: u }, FAKE), 'bot-x', T0).error;
+  assert.ok(bad('javascript:alert(1)'), 'no javascript: URLs');
+  assert.ok(bad('ftp://example.com/x'), 'http(s) only');
+  assert.ok(bad('https://'), 'needs a host');
+  assert.ok(bad('https://example.com/a b'), 'no spaces');
+  assert.ok(bad('https://example.com/' + 'a'.repeat(600)), 'length-limited');
+  assert.ok(bad(42), 'must be text');
+  assert.ok(!bad('http://example.com/post?id=1#top'), 'plain http is allowed');
+});
+
+test('overlay sport: default golf; an NFL prop (no player, decimal 10.50 -> +950) is stored but kept out of golf UI/totals', () => {
+  const doc = OV.emptyDoc();
+  const nfl = OV.upsert(doc, { sport: 'NFL', event: 'KC @ LAR', market: 'Example Receiver over 49.5 rec yds', oddsDecimal: 10.50,
+    date: '2026-12-06', stake: 20, book: 'BetOnline', sourceUrl: 'https://x.com/example/status/1' }, 'bot-x', T0);
+  assert.strictEqual(nfl.status, 'created', nfl.error);
+  assert.strictEqual(nfl.row.sport, 'nfl', 'lowercased');
+  assert.strictEqual(nfl.row.odds, 950);
+  assert.strictEqual(nfl.row.player, null, 'player optional outside golf');
+  assert.strictEqual(nfl.row.market, 'Example Receiver over 49.5 rec yds', 'non-golf market kept as written');
+  assert.strictEqual(nfl.row.week, '2026-11-30');
+  assert.strictEqual(nfl.row.units, 1);
+  // same prop again merges; a golf bet with the same names/odds is a different row (sport in the key)
+  assert.strictEqual(OV.upsert(doc, { sport: 'nfl', event: 'KC @ LAR', market: 'example receiver over 49.5 rec yds', odds: '+950', date: '2026-12-04' }, 'bot-chat', T1).status, 'merged');
+  assert.strictEqual(OV.upsert(doc, { event: 'KC @ LAR', player: 'Example Receiver', market: 'Outright', odds: 950, date: '2026-12-04' }, 'bot-chat', T1).status, 'created');
+  assert.strictEqual(doc.bets.length, 2);
+  assert.strictEqual(doc.bets[1].sport, 'golf', 'default sport');
+  // validation: golf still needs a player; other sports need a market; sport codes are short
+  assert.ok(OV.upsert(doc, { event: 'Made-up Open', market: 'Outright', odds: 900 }, 'bot-x', T1).error);
+  assert.ok(OV.upsert(doc, { sport: 'nfl', event: 'KC @ LAR', odds: 900 }, 'bot-x', T1).error);
+  assert.ok(OV.upsert(doc, { sport: 'American Football!', event: 'KC @ LAR', market: 'x', odds: 900 }, 'bot-x', T1).error);
+  // golf UI/totals filter: the NFL row never reaches the app
+  doc.bets[0].result = 'win';
+  const res = OV.applyOverlay([], doc.bets);
+  assert.strictEqual(res.picks.length, 1);
+  assert.strictEqual(res.picks[0].sport, 'golf');
+  assert.strictEqual(res.otherScope, 1);
+  near(GB.summarize(res.picks).profit, 0, 'NFL win not in golf P/L');
+});
+
+test('bets API: bettor, sport and sourceUrl round-trip through POST and GET', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  let r = await handle(apiReq('POST', { source: 'bot-x', bets: [
+    Object.assign({ odds: 900, date: '2026-12-01' }, FAKE),
+    Object.assign({ odds: 900, date: '2026-12-01', bettor: 'Example Tipster', sourceUrl: 'https://x.com/example/status/2' }, FAKE),
+    { sport: 'nfl', event: 'KC @ LAR', market: 'Example Receiver over 49.5 rec yds', oddsDecimal: '10.50', date: '2026-12-06' }
+  ] }, KEY), env);
+  assert.strictEqual(r.status, 200);
+  const j = await (await handle(apiReq('GET'), env)).json();
+  assert.deepStrictEqual(j.bettors, {});
+  assert.deepStrictEqual(j.bets.map((b) => [b.bettor, b.sport, b.odds]), [['Finn', 'golf', 900], ['Example Tipster', 'golf', 900], ['Finn', 'nfl', 950]]);
+  assert.strictEqual(j.bets[1].sourceUrl, 'https://x.com/example/status/2');
+  r = await handle(apiReq('POST', { bet: Object.assign({ odds: 900, sourceUrl: 'javascript:alert(1)' }, FAKE) }, KEY), env);
+  assert.strictEqual(r.status, 400);
+  // the bettor field does not get around the key
+  assert.strictEqual((await handle(apiReq('POST', { bet: Object.assign({ odds: 900, bettor: 'Example Tipster' }, FAKE) }, 'nope'), env)).status, 401);
+});
+
+test('netlify.toml: functions dir set, only connect-src changed to self; function routes /api/bets', () => {
+  const toml = fs.readFileSync(path.join(__dirname, '..', 'netlify.toml'), 'utf8');
+  assert.ok(/\[functions\]\s+directory = "netlify\/functions"/.test(toml));
+  assert.ok(/publish = "public"/.test(toml));
+  assert.ok(toml.includes("connect-src 'self';") && !toml.includes("connect-src 'none'"));
+  assert.ok(toml.includes("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://pga-tour-res.cloudinary.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"));
+  const fn = fs.readFileSync(path.join(__dirname, '..', 'netlify', 'functions', 'bets.mjs'), 'utf8');
+  assert.ok(fn.includes('path: "/api/bets"') || fn.includes("path: '/api/bets'"));
+  assert.ok(!/GREENBOOK_WRITE_KEY\s*=\s*['"][^'"]+/.test(fn), 'no key in code');
 });
 
 /* ---------- weekly card caption ---------- */

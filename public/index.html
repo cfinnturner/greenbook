@@ -72,6 +72,7 @@
         <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
         <button type="button" class="chip" data-filter="pending" aria-pressed="false">Pending</button>
         <button type="button" class="chip" data-filter="settled" aria-pressed="false">Settled</button>
+        <button type="button" class="chip" data-filter="confirm" aria-pressed="false">Needs confirm</button>
       </div>
       <label class="search"><span class="sr">Search picks</span>
         <input type="search" id="pick-search" placeholder="Search player or tournament" autocomplete="off">
@@ -138,7 +139,8 @@
       </div>
 
       <h2 class="eyebrow" id="h-data">Import</h2>
-      <p class="prose">Pick a file from your computer. It is read here in the browser and saved only in this browser. Nothing is uploaded.</p>
+      <p class="prose">Pick a file from your computer. It is read here in the browser and saved only in this browser. The file is never uploaded.
+        (With a write key saved, a row that matches a bot-recorded bet fills in that bet's book, units and result on the overlay.)</p>
       <ul class="prose list">
         <li><b>picks-log.md</b> table: Date | Tournament | Market | Pick | Odds taken | Book | Link | Units | Result | Closing odds</li>
         <li><b>GreenBook CSV</b> (the file Export makes)</li>
@@ -163,6 +165,20 @@
       </div>
       <p class="fine">Your data lives in this browser's storage. Export now and then as a backup; clearing browser data deletes it.
         Headshots load from the PGA Tour's public image server; players without one show initials.</p>
+
+      <h2 class="eyebrow">Auto-record sync</h2>
+      <p class="prose">Golf bets that CBO and Golf record (from chat or an X card) show up with a <span class="nc">Needs confirm</span> badge.
+        Confirm, edit or delete them on the Week and Picks tabs. A bet with no stake stays out of unit and P/L totals until you add units.
+        Anyone can read these bets. To send your own adds, edits, confirms and deletes back, paste the write key once.
+        It is kept only in this browser and sent only to this site.</p>
+      <label class="field"><span>Write key</span>
+        <input type="password" id="write-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the write key"></label>
+      <div class="actions">
+        <button type="button" class="btn btn-ink" id="btn-key-save">Save key</button>
+        <button type="button" class="btn" id="btn-key-forget">Forget key</button>
+        <button type="button" class="btn" id="btn-sync">Sync now</button>
+      </div>
+      <p class="fine" id="sync-status" role="status"></p>
     </section>
   </main>
 
@@ -200,6 +216,7 @@
     <p class="form-error" id="form-error" role="alert"></p>
     <div class="actions">
       <button type="submit" class="btn btn-ink" value="save">Save</button>
+      <button type="button" class="btn btn-ink" id="btn-confirm" hidden>Save &amp; confirm</button>
       <button type="button" class="btn" id="btn-cancel">Cancel</button>
       <button type="button" class="btn btn-danger push-right" id="btn-delete" hidden>Delete</button>
     </div>
@@ -208,6 +225,7 @@
 <datalist id="tournament-list"></datalist>
 
 <script src="js/core.js"></script>
+<script src="js/overlay.js"></script>
 <script src="js/xlsx.js"></script>
 <script src="js/card.js"></script>
 <script src="js/bundled-picks.js"></script>

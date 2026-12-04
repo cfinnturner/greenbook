@@ -41,13 +41,157 @@ contains that betting history by Finn's choice (1 Dec 2026). To rebuild the bund
 
 ## Your data stays in your browser
 
-Everything is saved in this browser's local storage. There is no server, no login, no account and
-no API keys. Imported files are read on your computer and never uploaded. Clearing your browser data
-deletes your picks, so use **Data → Export CSV** now and then as a backup.
+Your book is saved in this browser's local storage. There is no login and no account. Imported
+files are read on your computer and never uploaded. Clearing your browser data deletes your picks,
+so use **Data → Export CSV** now and then as a backup.
+
+The one exception is the small **auto-record overlay** (next section): bets that the bots record,
+plus your own adds and edits once you save a write key, are kept on the site's own `/api/bets`.
+
+## Auto-record (bot API)
+
+CBO and Golf can record Finn's golf bets (from a chat message or an X betting card) straight into
+GreenBook, and see the bets Finn adds or edits in the app, with no data-file rebuild or redeploy.
+
+**How it works, in plain English**
+
+- The site has one small server function, `netlify/functions/bets.mjs`, at **`/api/bets`**. It keeps
+  one list of bets (the "overlay") in Netlify Blobs. It does **not** copy the baked history files.
+- **Anyone can read** the overlay (the baked bet files are already public). **Writing needs the write key.**
+- The app reads the overlay when it opens and when you come back to the tab, and merges it with the
+  baked history and this browser's saved book. If the overlay can't be reached (offline, or running
+  the site from a file or a plain local server) the app quietly works from this browser only.
+- A bot-recorded bet shows a **Needs confirm** badge (this is different from result = pending). On the
+  Week and Picks tabs, and in the pick dialog, you can **Confirm**, **Edit** or **Delete** it. The
+  Picks tab also has a *Needs confirm* filter.
+- A bet with **no stake** (X cards often have none) shows *no stake* and stays **out of unit and P/L
+  totals** until you add units. If a bot sends a stake in money, units = stake ÷ $20 (1u = $20 of the
+  bet's own currency).
+- A missing **book** stays blank. It fills in by itself when a later book import matches the bet.
+- With a write key saved, everything you add, edit, confirm or delete in the app is also sent to the
+  overlay (source `app`). Without a key the app behaves exactly as before: your changes stay in this
+  browser. Changes made while offline wait in a queue and are sent next time.
+- **No double counting:** when a book file you import on the Data tab matches an overlay bet, the bet
+  is filled in (book, units, result) and marked `matchedImport` instead of being added again. When a
+  rebuilt baked book file (BET99, BetOnline, Sports Interaction) holds the same bet, the baked row
+  counts and the overlay copy is hidden.
+- **Same bet twice** (a chat message and an X card): stored once. Two bets are "the same" when the
+  week (Monday to Sunday), sport, bettor, event, player, market and odds (as American) all match. Units are
+  not part of this check. The row lists every source (`bot-chat`, `bot-x`, `app`). A bot can only fill
+  blank fields; it never overwrites values Finn has confirmed or typed.
+- The overlay never stores raw sportsbook exports, screenshots or ticket ids. Unknown fields are
+  dropped, and text with a long run of digits (like a ticket number) is refused.
+
+**One-time setup**
+
+1. Make a long random key, for example:
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+   Do not put it in this repo, in Slack or in a brief.
+2. Netlify → this site → **Site configuration → Environment variables → Add a variable**:
+   name `GREENBOOK_WRITE_KEY`, value = your key. Redeploy once so the function sees it.
+   (Until it is set, reads work and every write answers `503 writes disabled`.)
+3. Netlify Blobs needs no setup: it is switched on automatically for functions.
+4. Open GreenBook → **Data → Auto-record sync**, paste the same key, press **Save key**. It is kept only
+   in that browser (masked; **Forget key** removes it). The status line shows whether the key was
+   accepted, when the overlay was last checked, how many bets need confirming and any changes waiting.
+5. Give CBO and Golf the key once, through their own secret store.
+
+**How bots call it** (replace `YOUR_KEY_HERE` and the site address):
+
+Read everything (no key needed). Deleted bets stay in the list with `"deleted": true` so readers can drop them:
+
+```sh
+curl https://greenbook-finn.netlify.app/api/bets
+```
+
+Record a bet from a chat message:
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"source":"bot-chat","bet":{"event":"Example Open","date":"2026-12-10","player":"Example Player","market":"Outright","odds":"+5000","stake":10,"book":"BetOnline"}}'
+```
+
+Record a bet from an X card (Finn's no-dot decimal odds, no stake, no book):
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"source":"bot-x","bet":{"event":"Example Open","date":"2026-12-10","player":"Example Player","market":"Outright","oddsRaw":"5101"}}'
+```
+
+Several bets at once: `{"source":"bot-x","bets":[{...},{...}]}` (up to 200 per request).
+
+Record a bet with a link to the post it came from (`sourceUrl`), or a bet for another sport. Here is an
+NFL prop: no player (the market names him), decimal odds 10.50 stored as +950. GreenBook stores it but
+does not show it, because the app only shows golf:
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"source":"bot-x","bet":{"sport":"nfl","event":"KC @ LAR","market":"Example Receiver over 49.5 rec yds","oddsDecimal":10.50,"date":"2026-12-06","sourceUrl":"https://x.com/FiinnTurner/status/POST_ID"}}'
+```
+
+Confirm a bet (optionally with fixes), or delete one (a soft delete: the row stays as a tombstone):
+
+```sh
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"action":"confirm","id":"BET_ID","bet":{"units":0.5}}'
+
+curl -X POST https://greenbook-finn.netlify.app/api/bets \
+  -H "Content-Type: application/json" -H "X-GreenBook-Key: YOUR_KEY_HERE" \
+  -d '{"action":"delete","id":"BET_ID"}'
+# same thing:  curl -X DELETE "https://greenbook-finn.netlify.app/api/bets?id=BET_ID" -H "X-GreenBook-Key: YOUR_KEY_HERE"
+```
+
+To update a bet, POST it again with its `id` and only the fields that change. Every write answers
+`{"ok":true,"results":[{"id":"...","status":"created|merged|updated|confirmed|deleted"}],"bets":[...]}`.
+A request is all-or-nothing: if one bet is invalid nothing is saved and you get `400` with the reason.
+Other answers: `401` missing or wrong key, `503` writes disabled (no key set in Netlify), `413` body
+over 64 KB, `404` unknown id.
+
+**Fields** (anything else is ignored): `id`, `bettor` (who placed the bet; default `"Finn"`),
+`sport` (short lowercase code like `golf`, `nfl`, `nba`; default `"golf"`), `event`, `date` (YYYY-MM-DD,
+the tournament, game or bet date; the week, Monday to Sunday, is worked out from it for any sport),
+`player`, `market` (for golf: Outright, Top 5, Top 10, Top 20, 72-hole matchup, First-round leader,
+Other; for other sports the market text is kept as written, up to 120 characters), odds (below), `units` and `stake` (both may be left out), `currency`
+(USD or CAD; filled from the book when known), `book`, `result` (pending, win, loss, push, void),
+`note`, `link` (https only), `sourceUrl` (the post the bet came from, such as an X post: an http or
+https address, up to 500 characters), `closing` (American). Set by the server: `week`, `sources`,
+`needsConfirm` (true for bot rows), `confirmedAt`, `deleted`, `matchedImport`, `createdAt`,
+`updatedAt`. The app also uses `replaces` (the id of a baked row it edited) and `pl`.
+
+**Odds** are stored as whole-number American odds. Send exactly one of:
+
+- `odds`: American, like `"+5000"`, `5000`, `"-118"` or `"EVEN"`.
+- `oddsDecimal`: real decimal odds, like `3.01` (= +201).
+- `oddsRaw`: odds as written on Finn's X cards. Digits only means decimal **without the dot**:
+  the last two digits are the cents, so `"301"` = 3.01 = **+201** and `"5101"` = 51.01 = +5001.
+  With a dot (`"3.01"`) it is plain decimal; with a sign (`"+5000"`) it is American.
+
+A new bet needs event and odds, plus `player` for golf or `market` for other sports (the market can
+name the player, as in the NFL example). A short delay is possible if two writes land at the same
+moment; the function retries a conflicting write a few times.
+
+**Bettor and sport.** Rows with no `bettor` count as Finn's and rows with no `sport` count as golf
+(older rows get these filled in when read). Both are part of the "same bet" check: the full check is week,
+sport, bettor, event, player, market and odds. So the same pick by two bettors, or in two sports, is
+two rows. Bettor names are compared without caring about case (`FINN` is Finn). A bet's bettor
+and sport can't be changed later; delete the bet and add it again. The GreenBook app, and every total
+in it, shows **only Finn's golf bets**. Other rows are stored and returned by `GET` but not shown or
+counted. Writes from the app always say `"bettor":"Finn"` and `"sport":"golf"`, and every write still needs the key.
+
+**Future: multiple bettors.** The overlay is one document,
+`{ "version": 1, "updatedAt": ..., "bettors": {}, "bets": [...] }`, and every bet carries its own
+`bettor`, `sport` and `sourceUrl`. So it can later hold other tracked bettors (for example public X
+tipsters) and other sports without changing its shape. The top-level `bettors` map is reserved for
+per-bettor details (such as a display name or X handle). Nothing uses it yet, and there is no admin
+screen or public multi-bettor page.
 
 ## Run it
 
-No install or build step. Either:
+No install or build step for the app (the overlay sync just stays off when run this way). Either:
 
 - double-click `public/index.html`, or
 - from this folder run `python -m http.server 8000 --directory public` and open http://localhost:8000
@@ -121,7 +265,8 @@ missing globals so a deleted file does not break the page.
 
 ## Tests
 
-`node tests/run.js` (plain node, no packages, no network). `samples/` holds **made-up** files used
+`node tests/run.js` (plain node, no packages, no network). The overlay and `/api/bets` tests use
+made-up bets and an in-memory stand-in for Netlify Blobs. `samples/` holds **made-up** files used
 by the tests; `python tests/make_sample_xlsx.py` rebuilds the sample workbook.
 The only real bets in the repo are in `public/js/bundled-picks.js`, `public/js/bets-bet99.js` and `public/js/bets-betonline.js` (see above); `.gitignore` still
 blocks spreadsheet and CSV files outside `samples/`, so never commit the workbook itself.

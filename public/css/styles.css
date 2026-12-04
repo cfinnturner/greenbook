@@ -98,6 +98,11 @@ code { font-size: .92em; background: var(--hi); padding: 0 4px; border-radius: 3
   padding: 0 6px; border: 1px solid var(--ink); color: var(--ink); border-radius: 999px; cursor: help; white-space: nowrap; }
 .bol { border-color: #3B5873; color: #3B5873; }
 .si { border-color: #6E5536; color: #6E5536; }
+/* bot-recorded overlay rows: "Needs confirm" (not the same as result = pending) and "no stake" */
+.nc, .nostake { display: inline-block; vertical-align: 1px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.2;
+  padding: 0 6px; border-radius: 999px; cursor: help; white-space: nowrap; }
+.nc { background: #F3E3B5; border: 1px solid #8A6E1F; color: #5E4A12; }
+.nostake { border: 1px dashed var(--slate); color: var(--slate); }
 .inferred { display: inline-block; vertical-align: 1px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.2;
   padding: 0 6px; border: 1px dashed var(--sage-ink); color: var(--sage-ink); border-radius: 999px; cursor: help; white-space: nowrap; }
 
@@ -181,13 +186,13 @@ code { font-size: .92em; background: var(--hi); padding: 0 4px; border-radius: 3
 .btn-danger { border-color: var(--crimson); color: var(--crimson); }
 .btn-quiet { border-color: var(--rule); margin-top: 14px; }
 .btn:focus-visible, .chip:focus-visible, .seg button:focus-visible, .tabbar button:focus-visible, .tours button:focus-visible,
-.picklist button:focus-visible, .ev-head:focus-visible, .arrow:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+.picklist li > button:focus-visible, .ev-head:focus-visible, .arrow:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; align-items: center; }
 .push-right { margin-left: auto; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .file-btn { margin-top: 8px; }
 
-.chips { display: flex; gap: 8px; margin-bottom: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .chip { border: 1px solid var(--ink); background: none; border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 
@@ -201,9 +206,12 @@ code { font-size: .92em; background: var(--hi); padding: 0 4px; border-radius: 3
 /* pick list */
 .picklist, .events { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--ink); }
 .picklist li { border-bottom: 1px solid var(--rule); }
-.picklist button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; width: 100%;
+.picklist li > button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; width: 100%;
   grid-template-columns: auto 1fr auto; gap: 2px 12px; padding: 10px 6px; align-items: center; }
-.picklist button:hover { background: var(--hi); }
+.picklist li > button:hover { background: var(--hi); }
+.row-acts, .pc-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 6px 10px; }
+.pc-actions { padding: 8px 12px 10px; border-top: 1px solid var(--rule); }
+.pcard.needs-confirm { border-style: dashed; border-color: #8A6E1F; }
 .picklist .avs { grid-row: 1 / span 2; }
 .p-name { font-weight: 600; }
 .p-meta { color: var(--slate); font-size: 13px; grid-column: 2; }

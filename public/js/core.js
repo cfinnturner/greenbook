@@ -67,6 +67,7 @@
   // Imported old-sheet rows carry `pl` (the settled +/- from his sheet, which already
   // includes dead heats / each-way); that wins over the odds maths when present.
   function pickProfit(p) {
+    if (p.units === null) return 0; // no stake yet (see hasNoStake)
     if (typeof p.pl === 'number' && isFinite(p.pl) && p.result !== 'pending') return p.pl;
     var u = Number(p.units) || 0;
     if (p.result === 'win') return u * (americanToDecimal(p.odds) - 1);
@@ -83,13 +84,18 @@
     return { points: c - t, relative: c / t - 1 };
   }
 
+  // A bot-recorded bet with no stake yet (units null, e.g. an X card with no stake) stays out
+  // of every unit and P/L total until Finn adds the units. It still counts as a pick.
+  function hasNoStake(p) { return !!p && p.units === null; }
+
   function summarize(picks) {
     var s = { count: picks.length, pending: 0, settled: 0, wins: 0, losses: 0, pushes: 0, voids: 0,
-      staked: 0, profit: 0, roi: null, clvCount: 0, clvPoints: null, clvRelative: null };
+      staked: 0, profit: 0, roi: null, clvCount: 0, clvPoints: null, clvRelative: null, noStake: 0 };
     var clvP = 0, clvR = 0;
     picks.forEach(function (p) {
       if (p.result === 'pending') s.pending++;
       if (p.result === 'void') s.voids++;
+      if (hasNoStake(p)) { s.noStake++; return; }
       if (isSettled(p)) {
         s.settled++;
         s.staked += Number(p.units) || 0;
@@ -553,7 +559,7 @@
     return out;
   }
 
-  function fmtUnits(u) { return round(Number(u) || 0, 2) + 'u'; }
+  function fmtUnits(u) { if (u === null) return '–'; return round(Number(u) || 0, 2) + 'u'; }
 
   // Fresh, independent copy of the bundled history (window.GREENBOOK_BUNDLED). Never hand out
   // the bundle itself: edits to the copy must not touch it, so Reset always restores the original.
@@ -965,7 +971,7 @@
     MARKETS: MARKETS, RESULTS: RESULTS, EXPORT_COLUMNS: EXPORT_COLUMNS,
     parseAmerican: parseAmerican, americanToDecimal: americanToDecimal, americanToImplied: americanToImplied,
     decimalToAmerican: decimalToAmerican, formatAmerican: formatAmerican, formatOdds: formatOdds,
-    pickProfit: pickProfit, pickCLV: pickCLV, summarize: summarize, byMarket: byMarket, events: events,
+    pickProfit: pickProfit, hasNoStake: hasNoStake, pickCLV: pickCLV, summarize: summarize, byMarket: byMarket, events: events,
     normalizeMarket: normalizeMarket, normalizeResult: normalizeResult, pickKey: pickKey, makePick: makePick,
     mergePicks: mergePicks, parseCSV: parseCSV, exportCSV: exportCSV, parseMarkdownTable: parseMarkdownTable,
     picksFromTable: picksFromTable, picksFromLegacy: picksFromLegacy, looksLikeLegacy: looksLikeLegacy,
