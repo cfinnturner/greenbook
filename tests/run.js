@@ -432,9 +432,10 @@ test('BET99 file: 102 golf bets, unique ids, no ticket IDs, source bet99, CAD', 
   assert.strictEqual(meta.unitUsd, 20);
   assert.strictEqual(meta.usdCad, 1.4265);
   assert.strictEqual(new Set(BET99.map((p) => p.id)).size, 102);
-  assert.ok(BET99.every((p) => p.source === 'bet99' && p.book === 'BET99' && p.currency === 'CAD' && p.pick === 'BET99 bet'));
+  assert.ok(BET99.every((p) => p.source === 'bet99' && p.book === 'BET99' && p.currency === 'CAD'));
+  assert.strictEqual(BET99.filter((p) => p.pick === 'BET99 bet').length, 92);
   assert.ok(BET99.every((p) => /^b99-2026-\d{3}$/.test(p.id)));
-  const blob = JSON.stringify(BET99);
+  const blob = JSON.stringify(BET99).replace(/https:\/\/x\.com\/i\/status\/\d+/g, '');
   assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
   assert.ok(!/account|ssn|sin\b|password/i.test(blob));
   assert.strictEqual(BET99.filter((p) => p.result === 'win').length, 8);
@@ -474,14 +475,99 @@ test('BET99 event names merge yearless aliases; British Masters mapped', () => {
   assert.strictEqual(GB.eventSlug('The Memorial Tournament 2026'), GB.eventSlug('Memorial Tournament'));
 });
 
-test('BET99 winners carry implied decimal odds; losers have none; 1u = CAD$20', () => {
+test('BET99 winners carry implied decimal odds; unfilled losers have none; 1u = CAD$20', () => {
   const rocket = BET99.find((p) => p.tournament === 'Rocket Classic' && p.result === 'win');
   assert.strictEqual(rocket.oddsSource, 'implied');
   assert.strictEqual(rocket.impliedDecimal, 53);
   assert.strictEqual(rocket.odds, 5200);
   assert.strictEqual(rocket.units, 1.5); // CAD$30 / 20
-  const losses = BET99.filter((p) => p.result === 'loss' || p.result === 'pending');
+  const filledLoss = new Set(['b99-2026-038', 'b99-2026-039', 'b99-2026-040', 'b99-2026-060', 'b99-2026-061', 'b99-2026-064']);
+  const losses = BET99.filter((p) => (p.result === 'loss' || p.result === 'pending') && !filledLoss.has(p.id));
   losses.forEach((p) => { assert.ok(p.odds == null || p.odds === null, p.id); });
+});
+
+test('BET99: four solid X-card fills keep ids, importKeys and payout/stake odds', () => {
+  const byId = Object.fromEntries(BET99.map((p) => [p.id, p]));
+  const thor = byId['b99-2026-063'];
+  assert.strictEqual(thor.pick, 'Michael Thorbjornsen');
+  assert.strictEqual(thor.market, 'Outright');
+  assert.strictEqual(thor.marketLabel, 'Tournament winner');
+  assert.strictEqual(thor.odds, 5200);
+  assert.strictEqual(thor.decimalOdds, 53);
+  assert.strictEqual(thor.impliedDecimal, 53);
+  assert.strictEqual(thor.payoutAmount / thor.stakeAmount, 53);
+  assert.strictEqual(thor.link, 'https://x.com/i/status/2082639689891074171');
+  assert.strictEqual(thor.importKey, 'bet99|2026-07-29|rocket classic|30.00|win#63');
+  assert.ok(/2082639689891074171/.test(thor.notes));
+  const clark = byId['b99-2026-086'];
+  assert.strictEqual(clark.pick, 'Wyndham Clark');
+  assert.strictEqual(clark.market, 'Outright');
+  assert.strictEqual(clark.marketLabel, 'Tournament winner');
+  assert.strictEqual(clark.odds, 3510);
+  assert.strictEqual(clark.decimalOdds, 36.1);
+  assert.strictEqual(clark.impliedDecimal, 36.1);
+  assert.strictEqual(clark.payoutAmount / clark.stakeAmount, 36.1);
+  assert.strictEqual(clark.link, 'https://x.com/i/status/2090184184773980545');
+  assert.strictEqual(clark.importKey, 'bet99|2026-08-19|bmw championship|50.00|win#86');
+  assert.ok(/2090184184773980545/.test(clark.notes) && /2091645332367294662/.test(clark.notes));
+  for (const [id, stake, payout, units, pl, key] of [
+    ['b99-2026-016', 1500, 1875, 75, 18.75, 'bet99|2026-09-21|presidents cup|1500.00|win#16'],
+    ['b99-2026-017', 2460, 3075, 123, 30.75, 'bet99|2026-09-21|presidents cup|2460.00|win#17']
+  ]) {
+    const p = byId[id];
+    assert.strictEqual(p.pick, 'USA');
+    assert.strictEqual(p.tournament, 'Presidents Cup');
+    assert.strictEqual(p.market, 'Other');
+    assert.strictEqual(p.marketLabel, 'Team winner');
+    assert.strictEqual(p.odds, -400);
+    assert.strictEqual(p.decimalOdds, 1.25);
+    assert.strictEqual(p.impliedDecimal, 1.25);
+    assert.strictEqual(p.stakeAmount, stake);
+    assert.strictEqual(p.payoutAmount, payout);
+    assert.strictEqual(p.payoutAmount / p.stakeAmount, 1.25);
+    assert.strictEqual(p.units, units);
+    assert.strictEqual(p.pl, pl);
+    assert.strictEqual(p.result, 'win');
+    assert.strictEqual(p.link, 'https://x.com/i/status/2102977916615180354');
+    assert.strictEqual(p.importKey, key);
+    assert.ok(/2102977916615180354/.test(p.notes) && /USA to win -400/.test(p.notes));
+  }
+});
+
+test('BET99: six Finn-confirmed X-card fills keep ids, importKeys and loss results', () => {
+  const byId = Object.fromEntries(BET99.map((p) => [p.id, p]));
+  const rocketCard = 'https://x.com/i/status/2082639689891074171';
+  const mexicoCard = 'https://x.com/i/status/2115610646477742409';
+  const rows = [
+    ['b99-2026-060', 'Rocket Classic', 'Cam Davis', 30000, 301, 3.33, 0.1665, rocketCard, 'bet99|2026-07-29|rocket classic|3.33|loss#60'],
+    ['b99-2026-061', 'Rocket Classic', 'Nico Echavarria', 15000, 151, 6.67, 0.3335, rocketCard, 'bet99|2026-07-29|rocket classic|6.67|loss#61'],
+    ['b99-2026-064', 'Rocket Classic', 'Gordon Sargent', 50000, 501, 2, 0.1, rocketCard, 'bet99|2026-07-29|rocket classic|2.00|loss#64'],
+    ['b99-2026-040', 'VidantaWorld Mexico Open', 'Isaiah Salinda', 8000, 81, 16, 0.8, mexicoCard, 'bet99|2026-10-28|vidantaworld mexico open|16.00|loss#40'],
+    ['b99-2026-038', 'VidantaWorld Mexico Open', 'Alejandro Tosti', 15000, 151, 9, 0.45, mexicoCard, 'bet99|2026-10-28|vidantaworld mexico open|9.00|loss#38'],
+    ['b99-2026-039', 'VidantaWorld Mexico Open', 'Chandler Blanchet', 15000, 151, 9, 0.45, mexicoCard, 'bet99|2026-10-28|vidantaworld mexico open|9.00|loss#39']
+  ];
+  for (const [id, ev, pick, odds, dec, stake, units, link, key] of rows) {
+    const p = byId[id];
+    assert.strictEqual(p.pick, pick);
+    assert.strictEqual(p.tournament, ev);
+    assert.strictEqual(p.market, 'Outright');
+    assert.strictEqual(p.marketLabel, 'Tournament winner');
+    assert.strictEqual(p.odds, odds);
+    assert.strictEqual(p.decimalOdds, dec);
+    assert.strictEqual(p.stakeAmount, stake);
+    assert.strictEqual(p.units, units);
+    assert.strictEqual(p.result, 'loss');
+    assert.strictEqual(p.payoutAmount, 0);
+    assert.strictEqual(p.link, link);
+    assert.strictEqual(p.importKey, key);
+    assert.ok(/confirmed by Finn 2026-12-03/.test(p.notes));
+    assert.ok(p.notes.indexOf(link) !== -1);
+    assert.ok(!('finish' in p), 'BET99 schema has no baked finish field: ' + id);
+  }
+  const tosti = byId['b99-2026-038'];
+  const blanchet = byId['b99-2026-039'];
+  assert.ok(/which \$9 row is which is unverified/.test(tosti.notes));
+  assert.ok(/which \$9 row is which is unverified/.test(blanchet.notes));
 });
 
 test('namesLikelySame and pick-level estimate matching (do not wipe a whole event)', () => {
@@ -678,9 +764,20 @@ test('player table: resolved BET99 names count as that player; unresolved BET99 
   const exact = b99.filter((p) => p.resolvedHow === 'exact');
   const inferred = b99.filter((p) => p.resolvedHow === 'inferred');
   const unknown = b99.filter((p) => GB.isAnonymousPick(p));
+  const named = b99.filter((p) => !GB.isAnonymousPick(p) && !p.resolvedHow);
   const resolved = exact.concat(inferred);
-  console.log('       BET99 assignment: exact ' + exact.length + ', inferred ' + inferred.length + ', unknown ' + unknown.length);
-  assert.strictEqual(exact.length + inferred.length + unknown.length, BET99.length);
+  console.log('       BET99 assignment: exact ' + exact.length + ', inferred ' + inferred.length + ', unknown ' + unknown.length + ', named ' + named.length);
+  assert.strictEqual(exact.length + inferred.length + unknown.length + named.length, BET99.length);
+  assert.strictEqual(named.length, 10);
+  assert.ok(named.some((p) => p.pick === 'Michael Thorbjornsen'));
+  assert.ok(named.some((p) => p.pick === 'Wyndham Clark'));
+  assert.strictEqual(named.filter((p) => p.pick === 'USA').length, 2);
+  assert.ok(named.some((p) => p.pick === 'Cam Davis'));
+  assert.ok(named.some((p) => p.pick === 'Nico Echavarria'));
+  assert.ok(named.some((p) => p.pick === 'Gordon Sargent'));
+  assert.ok(named.some((p) => p.pick === 'Isaiah Salinda'));
+  assert.ok(named.some((p) => p.pick === 'Alejandro Tosti'));
+  assert.ok(named.some((p) => p.pick === 'Chandler Blanchet'));
   assert.ok(resolved.length > 0, 'at least some BET99 rows get a player from a matching estimate');
   assert.ok(unknown.length > 0, 'some BET99 rows stay unnamed');
   resolved.forEach((p) => {
@@ -987,7 +1084,8 @@ test('bets API: missing env -> 503, wrong/missing key -> 401, good key writes; G
 
   // bad input: nothing saved
   const before = JSON.stringify(store.peek());
-  r = await handle(apiReq('POST', { bets: [Object.assign({ odds: 900 }, FAKE, { player: 'Fake Golfer Bravo' }), { event: 'x', player: 'y' }] }, KEY), env(KEY));
+  // (missing odds are now kept and flagged, so the bad bet here has unreadable odds instead)
+  r = await handle(apiReq('POST', { bets: [Object.assign({ odds: 900 }, FAKE, { player: 'Fake Golfer Bravo' }), { event: 'x', player: 'y', odds: 'abc' }] }, KEY), env(KEY));
   assert.strictEqual(r.status, 400, 'one bad bet rejects the whole request');
   assert.strictEqual(JSON.stringify(store.peek()), before);
   assert.strictEqual((await handle(apiReq('POST', '{not json', KEY), env(KEY))).status, 400);
@@ -1448,6 +1546,303 @@ test('netlify.toml: /bettors, /bettors/* and /admin routes; noindex on /admin on
   for (const f of ['bettors.html', 'bettor.html', 'admin.html', 'css/bettors.css', 'js/bettors-core.js', 'js/bettors-seed.js', 'js/bettors-page.js', 'js/admin.js']) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', f)), f);
   }
+});
+
+/* ---------- missing pick data: one rule (GB.pickGaps) for app, importer and API ---------- */
+test('pickGaps: placeholders and bad odds are flagged; implied odds count as present', () => {
+  const g = (pick, odds, extra) => GB.pickGaps(Object.assign({ pick, odds }, extra || {}));
+  assert.deepStrictEqual(g('Fake Golfer Alpha', 2000), []);
+  for (const ph of ['', '   ', 'BET99 bet', 'bet99 bet', 'Unknown', 'unknown', 'TBD', 'tbd', 'N/A', 'n/a', '-', '—', 'bet', 'Bet', 'BetOnline bet', 'Fake G…', 'Fake Go...']) {
+    assert.deepStrictEqual(g(ph, 2000), ['player'], 'placeholder player: "' + ph + '"');
+  }
+  for (const bad of [null, undefined, NaN, 0, '', 'abc', -50, 1, '1.00']) {
+    assert.deepStrictEqual(g('Fake Golfer Alpha', bad), ['odds'], 'bad odds: ' + String(bad));
+  }
+  assert.deepStrictEqual(g('Fake Golfer Alpha', '+2000'), [], 'American text');
+  assert.deepStrictEqual(g('Fake Golfer Alpha', '3.50'), [], 'decimal text');
+  assert.deepStrictEqual(g('Fake Golfer Alpha', -118), []);
+  assert.deepStrictEqual(g('BET99 bet', null), ['player', 'odds']);
+  const implied = { pick: 'BET99 bet', odds: 5200, oddsSource: 'implied', impliedDecimal: 53 };
+  assert.deepStrictEqual(GB.pickGaps(implied), ['player'], 'implied odds are present');
+  assert.ok(GB.oddsAreImplied(implied));
+  assert.ok(!GB.oddsAreImplied({ pick: 'x', odds: 5200 }));
+  assert.ok(!GB.oddsAreImplied({ pick: 'x', odds: null, oddsSource: 'implied' }));
+  assert.ok(GB.hasPickGaps({ pick: '', odds: 500 }) && !GB.hasPickGaps({ pick: 'Fake Golfer Alpha', odds: 500 }));
+  assert.strictEqual(GB.gapText(['player', 'odds']), 'Missing player + odds');
+  assert.strictEqual(GB.gapText(['player']), 'Missing player');
+  assert.strictEqual(GB.gapText(['odds']), 'Missing odds');
+  assert.strictEqual(GB.gapText([]), '');
+  assert.deepStrictEqual(GB.countGaps([{ pick: '', odds: null }, { pick: 'A B', odds: null }, { pick: 'Unknown', odds: 300 }, { pick: 'A B', odds: 300 }]),
+    { player: 2, odds: 2, both: 1, any: 3 });
+  // placeholder names stay out of the player table, like anonymous BET99 rows always have
+  const rows = ['TBD', 'TBD', 'TBD', 'Fake Golfer Alpha', 'Fake Golfer Alpha', 'Fake Golfer Alpha'].map((pick) =>
+    GB.makePick({ tournament: 'Made-up Open', pick, odds: 1000, units: 1, result: 'loss' }));
+  assert.deepStrictEqual(GB.playerTable(rows, 3).map((r) => r.key), ['Fake Golfer Alpha']);
+});
+
+test('shipped BET99: every row with no player is flagged (count shrinks as the data is filled in)', () => {
+  const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
+  const b99 = m.picks.filter((p) => p.source === 'bet99');
+  const named = b99.filter((p) => p.resolvedHow === 'exact' || p.resolvedHow === 'inferred');
+  const noPlayer = b99.filter((p) => GB.pickGaps(p).indexOf('player') >= 0);
+  console.log('       BET99: baked ' + b99.length + ', inferred ' + named.length + ', missing player ' + noPlayer.length +
+    '; whole book with a gap: ' + GB.countGaps(m.picks).any);
+  assert.strictEqual(b99.length, 102);
+  assert.ok(named.length + noPlayer.length <= 102, 'inferred + missing never exceeds the baked rows (rows filled into the data file are in neither group)');
+  assert.strictEqual(noPlayer.length, b99.filter((p) => GB.isAnonymousPick(p)).length);
+  assert.ok(noPlayer.every((p) => GB.hasPickGaps(p) && GB.isAnonymousPick(p)), 'every anonymous row is flagged');
+  // implied winner odds count as odds; losers with no odds are flagged for odds too
+  assert.ok(b99.filter((p) => p.result === 'win').every((p) => GB.pickGaps(p).indexOf('odds') < 0 && GB.oddsAreImplied(p)));
+  assert.ok(b99.filter((p) => p.odds == null).every((p) => GB.pickGaps(p).indexOf('odds') >= 0), 'every row with no odds is flagged');
+});
+
+test('import: CSV with Selection + Odds columns imports clean (no flags), decimal and American both read', () => {
+  const csv = 'Date,Event,Selection,Odds,Units,Result\n' +
+    '2026-12-04,Made-up Open,Fake Golfer Alpha,+2000,1,\n' +
+    '2026-12-04,Made-up Open,Fake Golfer Bravo,3.50,0.5,loss\n';
+  const r = GB.importText(csv, { name: 'book.csv' });
+  assert.deepStrictEqual(r.errors, []);
+  assert.strictEqual(r.picks.length, 2);
+  assert.deepStrictEqual(r.picks.map((p) => [p.pick, p.odds]), [['Fake Golfer Alpha', 2000], ['Fake Golfer Bravo', 250]]);
+  assert.ok(r.picks.every((p) => !p.needsConfirm && !p.gaps));
+  assert.deepStrictEqual(r.gaps, { player: 0, odds: 0, both: 0, any: 0 });
+  const s = GB.importSummary(r);
+  assert.strictEqual(s[0], '2 imported, 0 need a player, 0 need odds.');
+  assert.ok(s.some((l) => l.includes('"Selection"')) && s.some((l) => l.includes('"Odds"')));
+  // other common names are found too
+  assert.strictEqual(GB.importText('Event,Runner,Decimal Odds\nMade-up Open,Fake Golfer Alpha,26\n', { name: 'a.csv' }).picks[0].odds, 2500);
+  assert.strictEqual(GB.importText('Event,Player,American Odds\nMade-up Open,Fake Golfer Alpha,-118\n', { name: 'a.csv' }).picks[0].odds, -118);
+  assert.strictEqual(GB.importText('Event,Description detail,Price\nMade-up Open,Fake Golfer Alpha,+450\n', { name: 'a.csv' }).picks[0].pick, 'Fake Golfer Alpha');
+});
+
+test('import: rows missing odds are kept and flagged needsConfirm + gaps [odds], never dropped', () => {
+  const csv = 'Date,Event,Player,Odds,Units\n' +
+    '2026-12-04,Made-up Open,Fake Golfer Alpha,,1\n' +
+    '2026-12-04,Made-up Open,Fake Golfer Bravo,abc,1\n' +
+    '2026-12-04,Made-up Open,Fake Golfer Charlie,+900,1\n';
+  const r = GB.importText(csv, { name: 'book.csv' });
+  assert.strictEqual(r.picks.length, 3, 'no row lost');
+  const [a, b, c] = r.picks;
+  assert.ok(a.needsConfirm && a.odds === null); assert.deepStrictEqual(a.gaps, ['odds']);
+  assert.ok(b.needsConfirm && b.odds === null); assert.deepStrictEqual(b.gaps, ['odds']);
+  assert.ok(!c.needsConfirm && !c.gaps && c.odds === 900);
+  assert.ok(r.errors.some((e) => e.includes('"abc"') && e.includes('flagged')));
+  assert.strictEqual(GB.importSummary(r)[0], '3 imported, 0 need a player, 2 need odds.');
+  // no odds column at all: every row flagged, and the summary says which names were tried
+  const none = GB.importText('Event,Player\nMade-up Open,Fake Golfer Alpha\n', { name: 'a.csv' });
+  assert.deepStrictEqual(none.picks[0].gaps, ['odds']);
+  assert.ok(GB.importSummary(none).some((l) => l.includes('No odds column found') && l.includes('Decimal Odds') && l.includes('Line')));
+});
+
+test('import: rows missing the player are kept with an empty pick (no fake "BET99 bet"/"Unknown") and flagged', () => {
+  const csv = 'Date,Event,Pick,Odds,Units,Result\n' +
+    '2026-12-04,Made-up Open,,+2000,1,loss\n' +
+    '2026-12-04,Made-up Open,TBD,,1,\n';
+  const r = GB.importText(csv, { name: 'book.csv' });
+  assert.strictEqual(r.picks.length, 2);
+  assert.strictEqual(r.picks[0].pick, '', 'empty stays empty');
+  assert.deepStrictEqual(r.picks[0].gaps, ['player']);
+  assert.deepStrictEqual(r.picks[1].gaps, ['player', 'odds'], 'TBD is a placeholder');
+  assert.ok(r.picks.every((p) => p.needsConfirm));
+  assert.ok(!r.picks.some((p) => /bet99 bet|^unknown$/i.test(p.pick)));
+  assert.strictEqual(GB.importSummary(r)[0], '2 imported, 2 need a player, 1 needs odds.');
+  // an empty pick does not break totals, events or the player table
+  const s = GB.summarize(r.picks);
+  near(s.staked, 1, 'loss counted'); near(s.profit, -1, 'P/L');
+  assert.strictEqual(GB.events(r.picks).length, 1);
+  assert.deepStrictEqual(GB.playerTable(r.picks, 1), []);
+  assert.strictEqual(GB.initials(''), '?');
+});
+
+// Made-up BET99/Amelco-style transaction export: no selection, market or odds column.
+const TX_CSV = 'ID,Description,Game Provider,Stake Time,Settlement Time,Stake,Payout,Status\n' +
+  'TEST-0001,Made-up Championship 2026,Example Provider,2026-11-05 10:00:00,2026-11-08 19:00:00,20.00,0.00,Lost\n' +
+  'TEST-0002,Made-up Championship 2026,Example Provider,2026-11-05 10:05:00,2026-11-08 19:00:00,10.00,510.00,Won\n' +
+  'TEST-0003,Made-up Classic 2026,Example Provider,2026-12-02 09:00:00,,100.00,0.00,Open\n';
+test('import: BET99-style transaction export -> every row kept and flagged; plain warning; ID never stored', () => {
+  const r = GB.importText(TX_CSV, { name: 'transactions.csv' });
+  assert.strictEqual(r.format, 'BET99 transaction export');
+  assert.ok(r.transactionExport);
+  assert.deepStrictEqual(r.errors, []);
+  assert.strictEqual(r.picks.length, 3, 'no row dropped');
+  assert.ok(r.picks.every((p) => p.needsConfirm && p.gaps.indexOf('player') >= 0 && p.pick === ''), 'all flagged, no fake pick');
+  const [lost, won, open] = r.picks;
+  assert.deepStrictEqual(lost.gaps, ['player', 'odds']);
+  assert.ok(lost.result === 'loss' && lost.units === 1 && lost.pl === -1 && lost.tournament === 'Made-up Championship', '1u = $20 before Dec 2026');
+  assert.deepStrictEqual(won.gaps, ['player'], 'winner gets implied odds from payout / stake');
+  assert.ok(won.result === 'win' && won.odds === 5000 && won.oddsSource === 'implied' && won.impliedDecimal === 51 && won.units === 0.5 && won.pl === 25);
+  assert.ok(open.result === 'pending' && open.units === 1, '1u = $100 from December 2026');
+  assert.ok(r.picks.every((p) => p.book === 'BET99' && p.currency === 'CAD' && p.market === 'Other'));
+  assert.ok(!/TEST-000/.test(JSON.stringify(r.picks)), 'ticket ID column is not stored');
+  const s = GB.importSummary(r);
+  assert.strictEqual(s[0], '3 imported, 3 need a player, 2 need odds.');
+  assert.ok(s.some((l) => l.includes('This export has no player or odds, so every row needs filling in. Use the bet slip/history page for selections.')));
+  // a header-only file and junk rows do not crash
+  assert.strictEqual(GB.importText(TX_CSV.split('\n')[0] + '\n', { name: 't.csv' }).picks.length, 0);
+  assert.ok(GB.importText(TX_CSV + 'TEST-0004,Made-up Open,P,2026-12-03,,abc,0,Open\n', { name: 't.csv' }).errors.some((e) => e.includes('stake')));
+});
+
+test('import dup check: a flagged row never overwrites a good existing row\'s player or odds', () => {
+  const good = GB.makePick({ id: 'good-1', date: '2026-11-05', tournament: 'Made-up Championship', market: 'Outright', pick: 'Fake Golfer Alpha',
+    odds: 4000, units: 1, result: 'loss', book: 'BET99', stakeAmount: 20, currency: 'CAD' });
+  const before = JSON.stringify(good);
+  const flagged = GB.importText(TX_CSV, { name: 't.csv' }).picks;
+  // same bet already in the book (book, day, event, stake, result) -> not added again, good row untouched
+  const same = GB.matchExistingBookRows([good], flagged);
+  assert.strictEqual(same.already.length, 1);
+  assert.strictEqual(same.already[0].existing, good);
+  assert.strictEqual(same.remaining.length, 2);
+  const m = GB.mergePicks([good], same.remaining);
+  assert.strictEqual(m.picks.length, 3);
+  assert.strictEqual(JSON.stringify(good), before, 'good row unchanged');
+  // even merged straight in (no dup check), a flagged row is a new row; it never edits the good one
+  const direct = GB.mergePicks([good], [GB.makePick({ date: '2026-11-05', tournament: 'Made-up Championship', market: 'Outright', pick: '', odds: null, units: 1, result: 'loss' })]);
+  assert.strictEqual(direct.added, 1);
+  assert.strictEqual(JSON.stringify(good), before);
+  // overlay: a flagged import (no odds) does not match or change a good overlay bet
+  const doc = OV.emptyDoc();
+  OV.upsert(doc, Object.assign({ odds: 900, date: '2026-12-01' }, FAKE), 'bot-x', T0);
+  const picks = OV.applyOverlay([], doc.bets).picks;
+  const mi = OV.matchImports(picks, [GB.makePick({ date: '2026-12-01', tournament: FAKE.event, market: 'Outright', pick: '', odds: null, units: 3, result: 'win' })]);
+  assert.strictEqual(mi.matched.length, 0);
+  assert.ok(picks[0].pick === 'Fake Golfer Alpha' && picks[0].odds === 900 && picks[0].result === 'pending' && picks[0].units === null);
+});
+
+test('bets API: placeholder or missing player -> 400 player_required; unreadable odds -> 400 odds_invalid', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  for (const player of ['BET99 bet', 'Unknown', 'TBD', 'N/A', '-', '', 'bet']) {
+    const r = await handle(apiReq('POST', { source: 'bot-chat', bet: Object.assign({}, FAKE, { player, odds: '+900', date: '2026-12-01' }) }, KEY), env);
+    assert.strictEqual(r.status, 400, 'player "' + player + '"');
+    const j = await r.json();
+    assert.strictEqual(j.error, 'player_required');
+    assert.ok(/player is required|player cannot be blank/.test(j.message), j.message);
+  }
+  let r = await handle(apiReq('POST', { bet: { event: FAKE.event, market: 'Outright', odds: 900 } }, KEY), env);
+  assert.strictEqual((await r.json()).error, 'player_required', 'no player field at all');
+  r = await handle(apiReq('POST', { bet: Object.assign({ odds: 'abc' }, FAKE) }, KEY), env);
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual((await r.json()).error, 'odds_invalid');
+  assert.strictEqual(store.peek(), null, 'nothing saved');
+  // the key check still comes first
+  assert.strictEqual((await handle(apiReq('POST', { bet: Object.assign({}, FAKE, { player: 'Unknown' }) }), env)).status, 401);
+});
+
+test('bets API: missing odds -> saved but needsConfirm forced true (even if caller says false), gaps + warnings', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  for (const source of ['bot-chat', 'bot-x', 'app']) {
+    const r = await handle(apiReq('POST', { source, bet: Object.assign({}, FAKE, { player: 'Fake Golfer ' + source, date: '2026-12-01', needsConfirm: false }) }, KEY), env);
+    assert.strictEqual(r.status, 200, source);
+    const j = await r.json();
+    assert.ok(j.ok && j.bets[0].needsConfirm === true, source + ': needsConfirm forced');
+    assert.deepStrictEqual(j.bets[0].gaps, ['odds']);
+    assert.strictEqual(j.bets[0].odds, null);
+    assert.ok(Array.isArray(j.warnings) && j.warnings.length === 1 && /odds missing/.test(j.warnings[0]), source + ': warning');
+  }
+  assert.strictEqual(store.peek().bets.length, 3);
+  // a later update that still has no odds cannot clear the flag either
+  const id = store.peek().bets[2].id;
+  const r = await handle(apiReq('POST', { source: 'app', bet: { id, needsConfirm: false, units: 1 } }, KEY), env);
+  const j = await r.json();
+  assert.ok(j.bets[0].needsConfirm && j.warnings.length === 1);
+  // the app shows it flagged
+  const p = OV.rowToPick(j.bets[0]);
+  assert.deepStrictEqual(GB.pickGaps(p), ['odds']);
+  assert.deepStrictEqual(p.gaps, ['odds']);
+});
+
+test('bets API: an update never blanks an existing player or odds', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  let j = await (await handle(apiReq('POST', { source: 'app', bet: Object.assign({ odds: '+900', date: '2026-12-01' }, FAKE) }, KEY), env)).json();
+  const id = j.bets[0].id;
+  // empty odds are ignored (kept); other fields in the same update still apply
+  for (const odds of [null, '']) {
+    j = await (await handle(apiReq('POST', { source: 'app', bet: { id, odds, units: 2 } }, KEY), env)).json();
+    assert.ok(j.ok && j.bets[0].odds === 900 && j.bets[0].units === 2, 'odds ' + JSON.stringify(odds) + ' ignored');
+  }
+  j = await (await handle(apiReq('POST', { source: 'bot-chat', bet: { id, odds: null, oddsRaw: '' } }, KEY), env)).json();
+  assert.strictEqual(j.bets[0].odds, 900);
+  // an empty or placeholder player is refused and nothing changes
+  const before = JSON.stringify(store.peek());
+  for (const player of ['', 'Unknown', 'BET99 bet', '-']) {
+    const r = await handle(apiReq('POST', { source: 'app', bet: { id, player, units: 5 } }, KEY), env);
+    assert.strictEqual(r.status, 400, 'player "' + player + '"');
+    assert.strictEqual((await r.json()).error, 'player_required');
+  }
+  assert.strictEqual(JSON.stringify(store.peek()), before);
+  assert.strictEqual(store.peek().bets[0].player, FAKE.player);
+  // the overlay merge path (same bet again, fill-blanks only) keeps them too
+  const doc = OV.emptyDoc();
+  const a = OV.upsert(doc, Object.assign({ odds: 900, date: '2026-12-01' }, FAKE), 'bot-chat', T0);
+  OV.upsert(doc, { id: a.row.id, odds: null, units: 1 }, 'app', T1);
+  assert.ok(doc.bets[0].odds === 900 && doc.bets[0].player === FAKE.player);
+});
+
+test('bets API: confirm is refused (409 still_missing) while gaps remain; allowed once the odds come with it', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  let j = await (await handle(apiReq('POST', { source: 'bot-x', bet: Object.assign({ date: '2026-12-01' }, FAKE) }, KEY), env)).json();
+  const id = j.bets[0].id;
+  const before = JSON.stringify(store.peek());
+  let r = await handle(apiReq('POST', { action: 'confirm', id }, KEY), env);
+  assert.strictEqual(r.status, 409);
+  j = await r.json();
+  assert.strictEqual(j.error, 'still_missing');
+  assert.ok(/odds/.test(j.message));
+  r = await handle(apiReq('POST', { action: 'confirm', id, bet: { units: 1, odds: '' } }, KEY), env);
+  assert.strictEqual(r.status, 409, 'edits in the same call that do not add odds');
+  assert.strictEqual(JSON.stringify(store.peek()), before, 'nothing saved by a refused confirm');
+  r = await handle(apiReq('POST', { action: 'confirm', id, bet: { units: 1, oddsRaw: '901' } }, KEY), env);
+  assert.strictEqual(r.status, 200);
+  j = await r.json();
+  assert.ok(j.results[0].status === 'confirmed' && !j.bets[0].needsConfirm && j.bets[0].odds === 801 && j.bets[0].units === 1);
+  assert.deepStrictEqual(j.bets[0].gaps, []);
+  // OV.confirm leaves the row as it was when it refuses
+  const doc = OV.emptyDoc();
+  const a = OV.upsert(doc, Object.assign({ date: '2026-12-01' }, FAKE), 'bot-x', T0, { allowMissingOdds: true });
+  const snap = JSON.stringify(doc);
+  const c = OV.confirm(doc, a.row.id, { units: 3 }, 'app', T1);
+  assert.ok(c.error && c.code === 'still_missing' && c.status === 409);
+  assert.strictEqual(JSON.stringify(doc), snap);
+});
+
+test('bets API: a good bet behaves as before (no warnings, no gaps, bot rows still need confirm)', async () => {
+  const { handle } = await loadApi();
+  const KEY = 'made-up-test-key-for-tests-only';
+  const store = memStore();
+  const env = { store, getWriteKey: () => KEY, now: () => T0 };
+  const r = await handle(apiReq('POST', { source: 'bot-chat', bet: Object.assign({ odds: '+201', date: '2026-12-01' }, FAKE) }, KEY), env);
+  assert.strictEqual(r.status, 200);
+  const j = await r.json();
+  assert.deepStrictEqual(Object.keys(j).sort(), ['bets', 'ok', 'results'], 'no warnings key');
+  assert.ok(j.bets[0].odds === 201 && j.bets[0].player === FAKE.player && j.bets[0].needsConfirm);
+  assert.deepStrictEqual(j.bets[0].gaps, []);
+  const c = await (await handle(apiReq('POST', { action: 'confirm', id: j.bets[0].id }, KEY), env)).json();
+  assert.ok(c.ok && !c.bets[0].needsConfirm && !c.warnings);
+});
+
+test('UI wiring: Missing pick data filter, count banner, dialog note, pills use GB.pickGaps', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(html.includes('data-filter="gaps"') && html.includes('>Missing pick data<'));
+  assert.ok(html.indexOf('data-filter="confirm"') < html.indexOf('data-filter="gaps"'), 'next to Needs confirm');
+  assert.ok(html.includes('id="gap-banner"') && html.includes('id="gap-note"'));
+  assert.ok(!/name="pick"[^>]*required/.test(html) && !/name="odds"[^>]*required/.test(html), 'player/odds may be saved blank (flagged)');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  assert.ok(app.includes('GB.pickGaps(') && app.includes('GB.countGaps(') && app.includes('GB.oddsAreImplied('));
+  assert.ok(app.includes("'Unknown'"), 'OTHER shown as Unknown when the player is missing');
+  assert.ok(app.includes('missing player or odds. Filter to see them.'));
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'styles.css'), 'utf8');
+  assert.ok(/\.gap \{/.test(css) && /\.implied \{/.test(css) && css.includes('.banner[hidden]'));
 });
 
 /* ---------- weekly card caption ---------- */

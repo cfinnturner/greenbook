@@ -73,10 +73,12 @@
         <button type="button" class="chip" data-filter="pending" aria-pressed="false">Pending</button>
         <button type="button" class="chip" data-filter="settled" aria-pressed="false">Settled</button>
         <button type="button" class="chip" data-filter="confirm" aria-pressed="false">Needs confirm</button>
+        <button type="button" class="chip" data-filter="gaps" aria-pressed="false">Missing pick data</button>
       </div>
       <label class="search"><span class="sr">Search picks</span>
         <input type="search" id="pick-search" placeholder="Search player or tournament" autocomplete="off">
       </label>
+      <div class="banner gap-banner" id="gap-banner" role="status" hidden></div>
       <ol class="picklist" id="pick-list"></ol>
       <p class="empty" id="picks-empty" hidden>No picks yet. Add one, or import a file under Data.</p>
       <button type="button" class="btn btn-quiet" id="btn-more" hidden>Show more</button>
@@ -201,8 +203,8 @@
       <label class="field"><span>Date</span><input name="date" type="date" required></label>
       <label class="field"><span>Tournament</span><input name="tournament" type="text" list="tournament-list" required></label>
       <label class="field"><span>Market</span><select name="market"></select></label>
-      <label class="field"><span>Pick</span><input name="pick" type="text" required></label>
-      <label class="field"><span>Odds taken (American)</span><input name="odds" type="text" inputmode="text" placeholder="+2000 or -118" required></label>
+      <label class="field"><span>Pick</span><input name="pick" type="text" autocomplete="off"></label>
+      <label class="field"><span>Odds taken (American)</span><input name="odds" type="text" inputmode="text" placeholder="+2000 or -118"></label>
       <label class="field"><span>Units</span><input name="units" type="number" step="0.05" min="0.05" value="1" required></label>
       <label class="field"><span>Book</span><input name="book" type="text"></label>
       <label class="field"><span>Link</span><input name="link" type="url" placeholder="https://"></label>
@@ -212,6 +214,7 @@
       <label class="field"><span>Closing odds</span><input name="closing" type="text" placeholder="optional"></label>
       <label class="field wide"><span>Notes</span><input name="notes" type="text"></label>
     </div>
+    <p class="gap-note" id="gap-note" role="status" hidden></p>
     <p class="fine" id="pl-note" hidden></p>
     <p class="form-error" id="form-error" role="alert"></p>
     <div class="actions">
