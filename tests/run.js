@@ -550,15 +550,18 @@ test('tour map: every bundle + backfill + real-book event still gets a tour', ()
   evs.forEach((e) => assert.ok(GB.TOURS.includes(e.tour), e.tournament + ' -> ' + e.tour));
 });
 
-test('Sports Interaction batches 1-2: 64 kept, 9 sheet skips, wins, free bets, void, parlay', () => {
+test('Sports Interaction batches 1-2 + Potgieter Nedbank (pending): 65 kept, 9 sheet skips, wins, free bets, void, parlay', () => {
   const meta = W3.GREENBOOK_SPORTS_INTERACTION_META;
-  assert.strictEqual(SI.length, 64);
-  assert.strictEqual(meta.count, 64);
+  assert.strictEqual(SI.length, 65);
+  assert.strictEqual(meta.count, 65);
+  const pot = SI.find((p) => p.pick === 'Aldrich Potgieter' && p.tournament === 'Nedbank Golf Challenge');
+  assert.ok(pot && pot.result === 'pending' && pot.odds === 10000 && pot.stakeAmount === 10 && pot.units === 0.5 && pot.pl === 0);
+  assert.strictEqual(meta.pending, 1);
   assert.strictEqual(meta.skippedSheet.length, 9);
   assert.strictEqual(meta.unparsed.length, 1);
   assert.strictEqual(meta.unparsed[0].player, 'Jesper Svensson');
   assert.ok(SI.every((p) => p.source === 'sports-interaction' && p.book === 'Sports Interaction' && p.currency === 'CAD'));
-  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 64);
+  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 65);
   const kim = SI.find((p) => p.pick === 'Tom Kim' && p.result === 'win');
   assert.strictEqual(kim.tournament, 'Genesis Scottish Open');
   assert.strictEqual(kim.units, 1);
@@ -600,7 +603,7 @@ test('Sports Interaction batches 1-2: 64 kept, 9 sheet skips, wins, free bets, v
 
 test('mergeShipped includes Sports Interaction and replaces matching Schwab / Deere estimates', () => {
   const m = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL });
-  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 64);
+  assert.strictEqual(m.picks.filter((p) => p.source === 'sports-interaction').length, 65);
   assert.strictEqual(m.picks.filter((p) => p.source === 'bet99').length, 102);
   assert.strictEqual(m.picks.filter((p) => p.source === 'betonline').length, 152);
   // Charles Schwab outrights on the X card are all replaced (SI + BetOnline)
