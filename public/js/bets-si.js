@@ -11,8 +11,8 @@ window.GREENBOOK_SPORTS_INTERACTION_META = {
   "unitSize": 20.0,
   "unitNote": "1u = $20 of the bet's own currency (CAD at Sports Interaction), matching overlapping 2026-sheet rows (e.g. Tom Kim CJ Cup CAD$25 = 1.25u). Free bets count 0 cash staked; a win pays payout minus stake.",
   "wins": 2,
-  "losses": 61,
-  "pending": 1,
+  "losses": 62,
+  "pending": 0,
   "voids": 1,
   "freeBets": 2,
   "skippedSheet": [
@@ -1708,13 +1708,13 @@ window.GREENBOOK_SPORTS_INTERACTION = [
     "payoutAmount": 0,
     "link": "https://x.com/FiinnTurner/status/2128190214208209193",
     "units": 0.5,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
     "notes": "Sports Interaction: CAD$10.00 at +10000 (101.00), confirmed by Finn 2026-12-03. Recorded by Golf bot from his X card (posted '100').",
     "order": 65,
     "importKey": "si|2026-12-02|nedbank golf challenge|aldrich potgieter|10.00|pending#1",
     "source": "sports-interaction",
     "freeBet": false,
-    "pl": 0
+    "pl": -0.5
   }
 ];
