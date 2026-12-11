@@ -5,16 +5,16 @@
 window.GREENBOOK_BETONLINE_META = {
   "source": "BetOnline bet-history screenshots (golf only, May\u2013December 2026)",
   "generated": "2026-12-02",
-  "count": 152,
+  "count": 154,
   "currency": "USD",
   "unitUsd": 20.0,
   "usdCad": 1.4265,
   "usdCadAsOf": "2026-12-01",
   "usdCadSource": "Bank of Canada end-of-day reference rate",
   "unitNote": "1u = $20 USD, confirmed against the 2026 sheet on overlapping bets. Skipped 17 rows already in the sheet (PGA Championship, Truist, Myrtle Beach Pontus Nyholm) so nothing is double-counted. Screenshots overlapped; rows were deduped by date + description + risk. Cancelled = void. Pending excluded from P/L. For wins, the To Win column is profit.",
-  "wins": 1,
-  "losses": 142,
-  "pending": 8,
+  "wins": 2,
+  "losses": 149,
+  "pending": 2,
   "voids": 1,
   "skippedSheet": [
     {
@@ -193,6 +193,7 @@ window.GREENBOOK_BETONLINE_META = {
     "LIV Golf Andalucia",
     "LIV Golf Indianapolis",
     "LIV Golf United Kingdom",
+    "Mauritius Open",
     "Memorial Tournament",
     "Myrtle Beach Classic",
     "Nedbank Golf Challenge",
@@ -215,6 +216,50 @@ window.GREENBOOK_BETONLINE_META = {
 };
 window.GREENBOOK_BETONLINE = [
   {
+    "id": "bol-2026-153",
+    "date": "2026-12-07",
+    "tournament": "Mauritius Open",
+    "market": "Outright",
+    "marketLabel": "Outright",
+    "pick": "Jose Luis Ballester",
+    "odds": 3500,
+    "book": "BetOnline",
+    "currency": "USD",
+    "stakeAmount": 29.0,
+    "payoutAmount": 0,
+    "toWinAmount": 1015.0,
+    "link": "",
+    "units": 1.45,
+    "result": "pending",
+    "closing": null,
+    "notes": "BetOnline: USD$29.00 risk, to win USD$1015.00, still pending. Market: Outright.",
+    "order": 153,
+    "importKey": "betonline|2026-12-07|mauritius open|jose luis ballester|29.00|pending#153",
+    "source": "betonline"
+  },
+  {
+    "id": "bol-2026-154",
+    "date": "2026-12-07",
+    "tournament": "Mauritius Open",
+    "market": "Outright",
+    "marketLabel": "Outright",
+    "pick": "Michael La Sasso",
+    "odds": 11000,
+    "book": "BetOnline",
+    "currency": "USD",
+    "stakeAmount": 6.48,
+    "payoutAmount": 0,
+    "toWinAmount": 712.8,
+    "link": "",
+    "units": 0.324,
+    "result": "pending",
+    "closing": null,
+    "notes": "BetOnline: USD$6.48 risk, to win USD$712.80, still pending. Market: Outright.",
+    "order": 154,
+    "importKey": "betonline|2026-12-07|mauritius open|michael la sasso|6.48|pending#154",
+    "source": "betonline"
+  },
+  {
     "id": "bol-2026-001",
     "date": "2026-12-01",
     "tournament": "Australian Open",
@@ -229,12 +274,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1000.0,
     "link": "",
     "units": 0.4,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$8.00 risk, to win USD$1000.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$8.00 risk. Market: Outright.",
     "order": 1,
     "importKey": "betonline|2026-12-01|australian open|cam davis|8.00|pending#1",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.4
   },
   {
     "id": "bol-2026-002",
@@ -251,12 +297,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1000.0,
     "link": "",
     "units": 2.5,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$50.00 risk, to win USD$1000.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$50.00 risk. Market: Outright.",
     "order": 2,
     "importKey": "betonline|2026-12-01|hero world challenge|tom kim|50.00|pending#2",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -2.5
   },
   {
     "id": "bol-2026-003",
@@ -273,12 +320,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1500.0,
     "link": "",
     "units": 0.25,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$5.00 risk, to win USD$1500.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$5.00 risk. Market: Outright.",
     "order": 3,
     "importKey": "betonline|2026-12-01|australian open|michael la sasso|5.00|pending#3",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.25
   },
   {
     "id": "bol-2026-004",
@@ -295,12 +343,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1100.0,
     "link": "",
     "units": 0.5,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$10.00 risk, to win USD$1100.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$10.00 risk. Market: Outright.",
     "order": 4,
     "importKey": "betonline|2026-12-01|australian open|caleb surratt|10.00|pending#4",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.5
   },
   {
     "id": "bol-2026-005",
@@ -317,12 +366,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1000.0,
     "link": "",
     "units": 0.5,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$10.00 risk, to win USD$1000.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$10.00 risk. Market: Outright.",
     "order": 5,
     "importKey": "betonline|2026-12-01|australian open|yanhan zhou|10.00|pending#5",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.5
   },
   {
     "id": "bol-2026-006",
@@ -339,12 +389,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1000.3,
     "link": "",
     "units": 0.7145,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$14.29 risk, to win USD$1000.30, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$14.29 risk. Market: Outright.",
     "order": 6,
     "importKey": "betonline|2026-12-01|australian open|jose luis ballester|14.29|pending#6",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.7145
   },
   {
     "id": "bol-2026-007",
@@ -361,12 +412,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 999.9,
     "link": "",
     "units": 1.6665,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$33.33 risk, to win USD$999.90, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$33.33 risk. Market: Outright.",
     "order": 7,
     "importKey": "betonline|2026-12-01|nedbank golf challenge|angel ayora|33.33|pending#7",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -1.6665
   },
   {
     "id": "bol-2026-008",
@@ -379,16 +431,17 @@ window.GREENBOOK_BETONLINE = [
     "book": "BetOnline",
     "currency": "USD",
     "stakeAmount": 35.71,
-    "payoutAmount": 0,
+    "payoutAmount": 1035.59,
     "toWinAmount": 999.88,
     "link": "",
     "units": 1.7855,
-    "result": "pending",
+    "result": "win",
     "closing": null,
-    "notes": "BetOnline: USD$35.71 risk, to win USD$999.88, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$35.71 risk, USD$999.88 profit (To Win column). Market: Outright.",
     "order": 8,
     "importKey": "betonline|2026-12-01|nedbank golf challenge|david puig|35.71|pending#8",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": 49.994
   },
   {
     "id": "bol-2026-009",
