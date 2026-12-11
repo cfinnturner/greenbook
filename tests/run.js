@@ -754,19 +754,19 @@ test('tour map: every bundle + backfill + real-book event still gets a tour', ()
   evs.forEach((e) => assert.ok(GB.TOURS.includes(e.tour), e.tournament + ' -> ' + e.tour));
 });
 
-test('Sports Interaction batches 1-2 + Potgieter Nedbank (pending): 65 kept, 9 sheet skips, wins, free bets, void, parlay', () => {
+test('Sports Interaction batches 1-2 + Potgieter Nedbank + Q-School pending: 67 kept, 9 sheet skips, wins, free bets, void, parlay', () => {
   const meta = W3.GREENBOOK_SPORTS_INTERACTION_META;
-  assert.strictEqual(SI.length, 65);
-  assert.strictEqual(meta.count, 65);
+  assert.strictEqual(SI.length, 67);
+  assert.strictEqual(meta.count, 67);
   const pot = SI.find((p) => p.pick === 'Aldrich Potgieter' && p.tournament === 'Nedbank Golf Challenge');
   assert.ok(pot && pot.result === 'loss' && pot.odds === 10000 && pot.stakeAmount === 10 && pot.units === 0.5 && pot.pl === -0.5);
-  assert.strictEqual(meta.pending, 0);
+  assert.strictEqual(meta.pending, 2);
   assert.strictEqual(meta.losses, 62);
   assert.strictEqual(meta.skippedSheet.length, 9);
   assert.strictEqual(meta.unparsed.length, 1);
   assert.strictEqual(meta.unparsed[0].player, 'Jesper Svensson');
   assert.ok(SI.every((p) => p.source === 'sports-interaction' && p.book === 'Sports Interaction' && p.currency === 'CAD'));
-  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 65);
+  assert.strictEqual(new Set(SI.map((p) => p.id)).size, 67);
   const kim = SI.find((p) => p.pick === 'Tom Kim' && p.result === 'win');
   assert.strictEqual(kim.tournament, 'Genesis Scottish Open');
   assert.strictEqual(kim.units, 1);
