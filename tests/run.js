@@ -439,9 +439,9 @@ test('BET99 file: 102 golf bets, unique ids, no ticket IDs, source bet99, CAD', 
   assert.ok(!/26\d{10,}/.test(blob), 'no long sportsbook ticket ids');
   assert.ok(!/account|ssn|sin\b|password/i.test(blob));
   assert.strictEqual(BET99.filter((p) => p.result === 'win').length, 8);
-  assert.strictEqual(BET99.filter((p) => p.result === 'pending').length, 1);
-  assert.strictEqual(meta.pending, 1);
-  assert.strictEqual(meta.losses, 94);
+  assert.strictEqual(BET99.filter((p) => p.result === 'pending').length, 0);
+  assert.strictEqual(meta.pending, 0);
+  assert.strictEqual(meta.losses, 95);
 });
 
 test('BetOnline file: 152 golf bets kept, 17 sheet overlaps skipped, USD, unique ids', () => {
@@ -452,7 +452,7 @@ test('BetOnline file: 152 golf bets kept, 17 sheet overlaps skipped, USD, unique
   assert.strictEqual(new Set(BETONLINE.map((p) => p.id)).size, 154);
   assert.ok(BETONLINE.every((p) => p.source === 'betonline' && p.book === 'BetOnline' && p.currency === 'USD'));
   assert.strictEqual(BETONLINE.filter((p) => p.result === 'win').length, 2);
-  assert.strictEqual(BETONLINE.filter((p) => p.result === 'pending').length, 2);
+  assert.strictEqual(BETONLINE.filter((p) => p.result === 'pending').length, 0);
   assert.strictEqual(BETONLINE.filter((p) => p.result === 'void').length, 1);
   const penge = BETONLINE.find((p) => p.pick === 'Marco Penge' && p.result === 'win');
   assert.strictEqual(penge.tournament, 'RSM Classic');
@@ -738,15 +738,15 @@ test('mergeShipped: real bets always in; estimates replaced only when the pick m
   assert.strictEqual(classic.picks.length, BUNDLE.length + 1 + BACKFILL.length);
 });
 
-test('current event with real books: Mauritius Open (Ballester and La Sasso pending)', () => {
+test('current event with real books: Mauritius Open (Ballester and La Sasso lost)', () => {
   const tw = W3.GREENBOOK_THIS_WEEK;
   assert.strictEqual(tw.name, 'Mauritius Open');
   const withAll = GB.mergeShipped([], BUNDLE, BACKFILL, { includeEstimates: true, real: REAL }).picks;
   const ev = GB.currentEvent(GB.events(withAll, TOURS), tw, '2026-12-01');
   assert.strictEqual(ev.event.tournament, 'Mauritius Open');
   assert.ok(ev.thisWeekHasPicks);
-  assert.ok(ev.event.picks.some((p) => p.pick === 'Jose Luis Ballester' && p.result === 'pending' && p.source === 'betonline'));
-  assert.ok(ev.event.picks.some((p) => p.pick === 'Michael La Sasso' && p.result === 'pending' && p.source === 'bet99'));
+  assert.ok(ev.event.picks.some((p) => p.pick === 'Jose Luis Ballester' && p.result === 'loss' && p.source === 'betonline'));
+  assert.ok(ev.event.picks.some((p) => p.pick === 'Michael La Sasso' && p.result === 'loss' && p.source === 'bet99'));
 });
 
 test('tour map: every bundle + backfill + real-book event still gets a tour', () => {
@@ -760,8 +760,8 @@ test('Sports Interaction batches 1-2 + Potgieter Nedbank + Q-School pending: 67 
   assert.strictEqual(meta.count, 67);
   const pot = SI.find((p) => p.pick === 'Aldrich Potgieter' && p.tournament === 'Nedbank Golf Challenge');
   assert.ok(pot && pot.result === 'loss' && pot.odds === 10000 && pot.stakeAmount === 10 && pot.units === 0.5 && pot.pl === -0.5);
-  assert.strictEqual(meta.pending, 2);
-  assert.strictEqual(meta.losses, 62);
+  assert.strictEqual(meta.pending, 0);
+  assert.strictEqual(meta.losses, 64);
   assert.strictEqual(meta.skippedSheet.length, 9);
   assert.strictEqual(meta.unparsed.length, 1);
   assert.strictEqual(meta.unparsed[0].player, 'Jesper Svensson');

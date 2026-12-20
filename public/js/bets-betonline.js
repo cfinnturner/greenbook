@@ -13,8 +13,8 @@ window.GREENBOOK_BETONLINE_META = {
   "usdCadSource": "Bank of Canada end-of-day reference rate",
   "unitNote": "1u = $20 USD, confirmed against the 2026 sheet on overlapping bets. Skipped 17 rows already in the sheet (PGA Championship, Truist, Myrtle Beach Pontus Nyholm) so nothing is double-counted. Screenshots overlapped; rows were deduped by date + description + risk. Cancelled = void. Pending excluded from P/L. For wins, the To Win column is profit.",
   "wins": 2,
-  "losses": 149,
-  "pending": 2,
+  "losses": 151,
+  "pending": 0,
   "voids": 1,
   "skippedSheet": [
     {
@@ -230,12 +230,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 1015.0,
     "link": "",
     "units": 1.45,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$29.00 risk, to win USD$1015.00, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$29.00 risk. Market: Outright.",
     "order": 153,
     "importKey": "betonline|2026-12-07|mauritius open|jose luis ballester|29.00|pending#153",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -1.45
   },
   {
     "id": "bol-2026-154",
@@ -252,12 +253,13 @@ window.GREENBOOK_BETONLINE = [
     "toWinAmount": 712.8,
     "link": "",
     "units": 0.324,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BetOnline: USD$6.48 risk, to win USD$712.80, still pending. Market: Outright.",
+    "notes": "BetOnline: USD$6.48 risk. Market: Outright.",
     "order": 154,
     "importKey": "betonline|2026-12-07|mauritius open|michael la sasso|6.48|pending#154",
-    "source": "betonline"
+    "source": "betonline",
+    "pl": -0.324
   },
   {
     "id": "bol-2026-001",
