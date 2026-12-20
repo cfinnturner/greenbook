@@ -11,8 +11,8 @@ window.GREENBOOK_SPORTS_INTERACTION_META = {
   "unitSize": 20.0,
   "unitNote": "1u = $20 of the bet's own currency (CAD at Sports Interaction), matching overlapping 2026-sheet rows (e.g. Tom Kim CJ Cup CAD$25 = 1.25u). Free bets count 0 cash staked; a win pays payout minus stake.",
   "wins": 2,
-  "losses": 62,
-  "pending": 2,
+  "losses": 64,
+  "pending": 0,
   "voids": 1,
   "freeBets": 2,
   "skippedSheet": [
@@ -1733,14 +1733,14 @@ window.GREENBOOK_SPORTS_INTERACTION = [
     "payoutAmount": 0,
     "link": "",
     "units": 0.5,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "Sports Interaction: CAD$10.00 at +9000 (91.00), possible payout CAD$910.00, still pending. Recorded from Finn's Dec 11 screenshot.",
+    "notes": "Sports Interaction: CAD$10.00 at +9000 (91.00), lost. Recorded from Finn's Dec 11 screenshot.",
     "order": 66,
     "importKey": "si|2026-12-10|pga q school|davis riley|10.00|pending#1",
     "source": "sports-interaction",
     "freeBet": false,
-    "pl": 0
+    "pl": -0.5
   },
   {
     "id": "si-2026-067",
@@ -1757,13 +1757,13 @@ window.GREENBOOK_SPORTS_INTERACTION = [
     "payoutAmount": 0,
     "link": "",
     "units": 0.75,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "Sports Interaction: CAD$15.00 at +6600 (67.00), possible payout CAD$1,005.00, still pending. Recorded from Finn's Dec 11 screenshot.",
+    "notes": "Sports Interaction: CAD$15.00 at +6600 (67.00), lost. Recorded from Finn's Dec 11 screenshot.",
     "order": 67,
     "importKey": "si|2026-12-10|pga q school|alejandro tosti|15.00|pending#2",
     "source": "sports-interaction",
     "freeBet": false,
-    "pl": 0
+    "pl": -0.75
   }
 ];

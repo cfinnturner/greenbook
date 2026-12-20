@@ -13,8 +13,8 @@ window.GREENBOOK_BET99_META = {
   "usdCadSource": "Bank of Canada end-of-day reference rate",
   "unitNote": "1u = $20 of the bet's own currency (CAD at BET99). Confirmed by overlapping 2026-sheet rows at both BetOnline (USD) and Sports Interaction (CAD). Converting CAD at an FX rate would desync the sheet (e.g. SI Tom Kim CJ Cup CAD$25 is 1.25u in the sheet). The 2026 sheet has no overlapping BET99 bets (it ends at the CJ Cup Byron Nelson; these start at the Memorial). Player names and listed odds were not in the export; winners carry implied decimal odds = payout/stake.",
   "wins": 8,
-  "losses": 94,
-  "pending": 1,
+  "losses": 95,
+  "pending": 0,
   "events": [
     "3M Open",
     "Alfred Dunhill Links Championship",
@@ -2339,12 +2339,12 @@ window.GREENBOOK_BET99 = [
     "payoutAmount": 0,
     "link": "",
     "units": 0.25,
-    "result": "pending",
+    "result": "loss",
     "closing": null,
-    "notes": "BET99: CAD$5.00 staked at +12500 (126.00), to return CAD$630.00, still pending.",
+    "notes": "BET99: CAD$5.00 staked at +12500 (126.00).",
     "order": 103,
     "importKey": "bet99|2026-12-08|mauritius open|5.00|pending#103",
     "source": "bet99",
-    "pl": 0
+    "pl": -0.25
   }
 ];
